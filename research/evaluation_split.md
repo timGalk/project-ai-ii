@@ -1,6 +1,6 @@
 # R5: Label timing and train/test split
 
-**DRAFT — confirm against Jakub's R1.** R5, 26 Nov 2026. Sources: small API calls plus `data/leie_snapshot.csv` (84,093 rows, latest EXCLDATE 2026-10-20). The scripts are in `research/scripts/r5/`. Run them in this order: `count`, `match`, `splits`, `rein`, `old`, `recount`. They read intermediate files from `/tmp/r5/` (written by `match.py`, plus the reinstatement CSVs downloaded by curl). Those files are not in the repo.
+**DRAFT — confirm against Jakub's R1.** R5, 26 Nov 2026. Sources: small API calls plus `data/leie_snapshot.csv` (84,093 rows, latest EXCLDATE 2026-10-20). The scripts are in `research/scripts/r5/`. Run them in this order: `count`, `match`, `splits`, `rein`, `old`, `recount`. Run them from the repo root. They read intermediate files from `$R5_DIR` (default `data/interim/r5/`, git-ignored): `presence.csv` is written by `match.py`, and the reinstatement CSVs downloaded from the OIG supplements page go in `$R5_DIR/dl/`.
 
 ## Findings
 1. **CMS Part B by-Provider data exists for CY2013 to CY2024. There is no CY2025 file yet.**

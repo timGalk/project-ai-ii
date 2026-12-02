@@ -4,3 +4,16 @@ __pycache__/
 .ruff_cache/
 .venv/
 .DS_Store
+
+# Data (never commit raw or intermediate data; commit download scripts instead)
+data/
+results/
+
+# Local AI-agent / editor files
+AGENT-BRIEFS.md
+.claude/
+CLAUDE.local.md
+.obsidian/
+
+# Generated exports
+*.pdf

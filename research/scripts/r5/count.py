@@ -1,5 +1,6 @@
 # ruff: noqa
-# Archived scratch script from the R5 split work (26 Nov 2026); reads intermediates from /tmp/r5/ — not yet portable.
+# Archived scratch script from the R5 split work (26 Nov 2026). Run from the repo root;
+# pass the LEIE snapshot CSV (e.g. data/leie_snapshot.csv) as the first argument.
 import sys, pandas as pd
 df = pd.read_csv(sys.argv[1], dtype=str)
 df['yr'] = df['EXCLDATE'].str[:4]

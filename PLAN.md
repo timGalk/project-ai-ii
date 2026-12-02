@@ -20,7 +20,7 @@ Rank Medicare providers by **fraud risk** using public CMS billing data. Confirm
 
 1. A **reproducible pipeline**: download → clean → features → score → evaluate
 2. A **ranked provider list** with the top SHAP reasons per provider
-3. An **evaluation report**: Recall/Precision/Lift@K vs. baselines, out-of-time results, peer-group breakdown, data-quality gates
+3. An **evaluation report**: AUC + Recall@K vs. baselines (with CIs), out-of-time results, peer-group breakdown, data-quality gates
 4. A **short write-up**: problem, approach, results, limitations
 
 ---
@@ -93,18 +93,24 @@ Task IDs: `R` = research · `D` = data · `E` = evaluation · `M` = model / lead
 
 ## 6. Metrics
 
+Proposed after research ([research/metrics.md](research/metrics.md)). We expect only ~51 test positives among ~1.3M providers, and the labels are positive-unlabelled, so the metrics that use every positive come first.
+
 | Group | Metric | Definition / check |
 |---|---|---|
-| **Primary** | Recall@K | LEIE positives in top K ÷ all LEIE positives in the eval set |
-| | Precision@K | LEIE positives in top K ÷ K |
-| | **Lift@K** (headline) | Precision@K ÷ base rate |
-| **Robustness** | Out-of-time Recall/Lift@K | Train on year *t*, test on exclusions after *t* |
-| | Peer-group performance | Same metrics per specialty / state (skip groups that are too small) |
+| **Primary** | **ROC-AUC** | = mean percentile rank of the LEIE positives; with a 95% bootstrap CI |
+| | **Recall@1%** | LEIE positives in the top 1% ÷ all LEIE positives; with a 95% CI |
+| | Model vs. baseline | Paired bootstrap CI of the difference (ΔAUC, ΔRecall@1%) + a Wilcoxon test on the positives' ranks |
+| **Secondary** | Recall@5%, Lift@1% / 5% | Stability check (the lift ceiling at 5% is 20×) |
+| | Recall curves | Recall vs. % of providers reviewed and vs. % of payments reviewed |
+| | AP, pAUC (FPR ≤ 5%) | AP flagged as unstable |
+| | Hits @ 100 / 500 / 1000 | Raw counts only (expected random hits ≈ 0.04) |
+| **Robustness** | Other label sets | Primary metrics on the sensitivity set (59 positives) and on all exclusion types (153) |
+| | Peer groups | Descriptive only (0–3 positives per group) |
 | **Data-quality gates** | Entity-match precision | Hand-checked sample (D4) |
 | | Coverage | % of providers / payments with usable features (D4) |
 | | Temporal leakage | Checklist passes (E4) |
 
-K = 100, 500, 1000, top 1%. These are **fixed before we look at results**.
+Primary metrics and K are **fixed before we look at results**. Results are worded as "retrieves OIG-excluded providers", not "detects fraud". Absolute precision is only a lower bound.
 
 ## 7. Decisions (locked in M1)
 
@@ -114,6 +120,7 @@ K = 100, 500, 1000, top 1%. These are **fixed before we look at results**.
 - [ ] Peer group: specialty only, or specialty × state
 - [ ] MVP method (from R6)
 - [ ] Use OpenMedicare features: yes or no
+- [ ] Primary metrics: AUC + Recall@1% (proposed in §6), with Recall@5% as secondary
 
 ## 8. Risks
 

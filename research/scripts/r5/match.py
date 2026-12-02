@@ -1,5 +1,10 @@
 # ruff: noqa
-# Archived scratch script from the R5 split work (26 Nov 2026); reads intermediates from /tmp/r5/ — not yet portable.
+# Archived scratch script from the R5 split work (26 Nov 2026). Run from the repo root.
+# Intermediates live in $R5_DIR (default data/interim/r5/, git-ignored); match.py writes presence.csv there,
+# and the LEIE reinstatement CSVs go in $R5_DIR/dl/.
+import os
+R5 = os.environ.get('R5_DIR', 'data/interim/r5')
+os.makedirs(R5, exist_ok=True)
 import sys, glob, json, urllib.request, urllib.parse, pandas as pd
 from concurrent.futures import ThreadPoolExecutor
 leie = pd.read_csv(sys.argv[1], dtype=str)
@@ -29,6 +34,6 @@ with ThreadPoolExecutor(6) as ex: res=list(ex.map(q,jobs))
 present={y:set() for y in ids}
 for y,s in res: present[y]|=s
 for y in ids: sub[f'b{y}']=sub.NPI.isin(present[y])
-sub.to_csv('/tmp/r5/presence.csv', index=False)
+sub.to_csv(f'{R5}/presence.csv', index=False)
 g=sub.groupby('yr')[[f'b{y}' for y in ids]].sum(); g.insert(0,'n_npi',sub.groupby('yr').size())
 print(g.to_string())

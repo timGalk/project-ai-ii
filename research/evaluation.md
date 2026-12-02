@@ -13,7 +13,7 @@ Full: [evaluation_labels.md](evaluation_labels.md)
   - 40,281 rows, 5,638 with a usable NPI.
 - **Excluded:** `1128b4` (license revocation, 39.8% of LEIE), `a2` (patient abuse), `b14`, `b11`, `b12`, `1156` and `1160`. These are not billing behaviour.
 - **Unverified meanings:** `1128aa`, `brch sa`, `brch cia` and `1160` are explained only by third-party sources.
-- **Counts re-checked** by the main session against `data/leie_snapshot.csv`: they match exactly.
+- **Counts re-checked** against `data/leie_snapshot.csv`: they match exactly.
 
 ## §Split (R5) — DRAFT, confirm against Jakub's R1
 Full: [evaluation_split.md](evaluation_split.md)

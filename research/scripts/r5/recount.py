@@ -1,15 +1,19 @@
 # ruff: noqa
-# Archived scratch script from the R5 split work (26 Nov 2026); reads intermediates from /tmp/r5/ — not yet portable.
+# Archived scratch script from the R5 split work (26 Nov 2026). Run from the repo root.
+# Intermediates live in $R5_DIR (default data/interim/r5/, git-ignored); match.py writes presence.csv there,
+# and the LEIE reinstatement CSVs go in $R5_DIR/dl/.
+import os
+R5 = os.environ.get('R5_DIR', 'data/interim/r5')
 import glob, json, urllib.request, urllib.parse, pandas as pd
 P={'1128a1','1128a3','1128b1','1128b7','1128aa'}
 S=P|{'1128b2','1128b3','1128b5','1128b6','1128b8','1128b15','1128b16','1128a4','brch sa','brch cia'}
 norm=lambda x: x.fillna('').str.strip().str.replace(r'\s+',' ',regex=True).str.lower()
-s=pd.read_csv('/tmp/r5/presence.csv',dtype=str)
+s=pd.read_csv(f'{R5}/presence.csv',dtype=str)
 for c in [c for c in s if c.startswith('b20')]: s[c]=s[c]=='True'
 s['d']=pd.to_datetime(s.EXCLDATE,format='%Y%m%d'); s=s.sort_values('d').drop_duplicates('NPI'); s['t']=norm(s.EXCLTYPE)
 print('types seen in 2021+ NPI rows:', s.t.value_counts().to_dict())
 # reinstated add-back
-r=pd.concat([pd.read_csv(f,dtype=str) for f in sorted(glob.glob('/tmp/r5/dl/*rein.csv'))])
+r=pd.concat([pd.read_csv(f,dtype=str) for f in sorted(glob.glob(f'{R5}/dl/*rein.csv'))])
 r=r[r.NPI.fillna('').str.fullmatch(r'\d{10}')&(r.NPI!='0000000000')]
 r['d']=pd.to_datetime(r.EXCLDATE,format='%Y%m%d'); r=r[r.d>='2021-01-01'].sort_values('d').drop_duplicates('NPI'); r['t']=norm(r.EXCLTYPE)
 r=r[~r.NPI.isin(set(s.NPI))]  # avoid double count with snapshot

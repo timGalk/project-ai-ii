@@ -1,5 +1,7 @@
 # ruff: noqa
-# Archived scratch script from the R6 methods work (26 Nov 2026), reproduces the pilot ablation in research/evaluation_methods.md. Run from the project root.
+# Archived scratch script from the R6 methods work (26 Nov 2026); reproduces the pilot ablation in research/evaluation_methods.md.
+# Usage: python abl.py <pilot_root>. NOT runnable from this repo alone: needs the pilot's experiment.py,
+# data/providers_2024.csv and results/comparison.json under <pilot_root> (not committed).
 import json, sys
 import numpy as np, pandas as pd
 root = sys.argv[1]

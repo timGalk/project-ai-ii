@@ -127,6 +127,10 @@ def peer_zscore_baseline(
         and count columns). Negative values (< -1 after coercion) become NaN.
 
     Providers with a missing group key or missing value score NaN.
+
+    Note: peer statistics are computed on whatever ``df`` is passed in. That is fine
+    for a baseline (no labels are used), but the MVP model must fit medians/MADs on
+    the train split only and apply them to test, so it cannot reuse this as is.
     """
     if fallback not in _FALLBACKS:
         raise ValueError(f"fallback must be one of {_FALLBACKS}, got {fallback!r}")
@@ -192,6 +196,9 @@ def rank_unscored_last(scores: pd.Series) -> pd.Series:
     evaluation population, so recall's denominator and the base rate are unchanged.
     They are ranked at the bottom instead of being dropped. metrics.py rejects NaN,
     so pass baseline output through this first.
+
+    All unscored rows share one floor value, so they tie. Pass ``ties="pessimistic"``
+    (or ``ids``) to the metric functions so labelled rows never benefit from the tie.
     """
     out = scores.astype("float64").copy()
     bad = ~np.isfinite(out.to_numpy())

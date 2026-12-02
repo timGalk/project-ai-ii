@@ -1,7 +1,11 @@
 # ruff: noqa
-# Archived scratch script from the R5 split work (26 Nov 2026); reads intermediates from /tmp/r5/ — not yet portable.
+# Archived scratch script from the R5 split work (26 Nov 2026). Run from the repo root.
+# Intermediates live in $R5_DIR (default data/interim/r5/, git-ignored); match.py writes presence.csv there,
+# and the LEIE reinstatement CSVs go in $R5_DIR/dl/.
+import os
+R5 = os.environ.get('R5_DIR', 'data/interim/r5')
 import pandas as pd
-s = pd.read_csv('/tmp/r5/presence.csv', dtype=str)
+s = pd.read_csv(f'{R5}/presence.csv', dtype=str)
 for c in [c for c in s if c.startswith('b20')]: s[c]=s[c]=='True'
 s['d']=pd.to_datetime(s.EXCLDATE, format='%Y%m%d'); s=s.sort_values('d').drop_duplicates('NPI')
 fraud={'1128a1','1128a3','1128b7'}

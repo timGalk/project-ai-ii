@@ -26,7 +26,3 @@ Team repo: https://github.com/timGalk/project-ai-ii (only PLAN.md on 26 Nov → 
 2. **Survivorship bias:** current LEIE drops reinstated providers → use monthly supplements / dated snapshots for out-of-time.
 3. **Small-practice skew:** pilot top-2% flags were 75% bottom-quartile volume → peer groups + volume-aware baselines.
 
-## Parallel build (started 20:12 CET, 26 Nov; hard stop 21:20)
-Five agents (R4 on Sonnet 5.5; R5, R6, E1, E3/E4 on Opus 5.5), all high effort, build steps 1, 2, 3-draft, 4, and 6/7-prep into `eval-work/`. Briefs: docs/evaluation/AGENT-BRIEFS.md.
-
-Result: all 5 agents finished by 20:22; 86 tests pass, ruff clean. Summary: research/evaluation.md. Key risk: ~50–150 positives per split (base rate ~0.012%).

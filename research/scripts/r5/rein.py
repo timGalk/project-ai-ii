@@ -1,7 +1,11 @@
 # ruff: noqa
-# Archived scratch script from the R5 split work (26 Nov 2026); reads intermediates from /tmp/r5/ — not yet portable.
+# Archived scratch script from the R5 split work (26 Nov 2026). Run from the repo root.
+# Intermediates live in $R5_DIR (default data/interim/r5/, git-ignored); match.py writes presence.csv there,
+# and the LEIE reinstatement CSVs go in $R5_DIR/dl/.
+import os
+R5 = os.environ.get('R5_DIR', 'data/interim/r5')
 import glob, json, urllib.request, urllib.parse, pandas as pd
-r = pd.concat([pd.read_csv(f, dtype=str) for f in sorted(glob.glob('/tmp/r5/dl/*rein.csv'))])
+r = pd.concat([pd.read_csv(f, dtype=str) for f in sorted(glob.glob(f'{R5}/dl/*rein.csv'))])
 r=r[r.NPI.fillna('').str.fullmatch(r'\d{10}') & (r.NPI!='0000000000')]
 r['d']=pd.to_datetime(r.EXCLDATE,format='%Y%m%d'); r=r[r.d>='2021-01-01'].drop_duplicates('NPI')
 print('reinstated w/ NPI, excl 2021+:', len(r))
@@ -13,5 +17,5 @@ for y,i in ids.items():
 for t,a,b in [(2021,'2022-01-01','2023-12-31'),(2022,'2023-01-01','2024-12-31'),(2023,'2024-01-01','2025-12-31'),(2024,'2025-01-01','2026-10-31')]:
     print(t,a,b,'extra positives from reinstated:', int((r[f'b{t}']&(r.d>=a)&(r.d<=b)).sum()))
 print('in snapshot too?', 'check')
-s=pd.read_csv('/Users/nazariizavhorodnii/Documents/Codex/Projects/healthcare-fraud-detector/data/leie_snapshot.csv',dtype=str)
+s=pd.read_csv('data/leie_snapshot.csv',dtype=str)
 print('reinstated NPIs also in snapshot:', int(r.NPI.isin(set(s.NPI.str.strip()))).sum() if False else int(r.NPI.isin(set(s.NPI.str.strip())).sum()))
