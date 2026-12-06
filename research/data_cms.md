@@ -57,7 +57,7 @@ Both Part B public use files (**by Provider** and **by Provider and Service**) c
    - *by Provider*: **56 columns in CY2013–CY2016** → **81 columns in CY2017–CY2024** (identical 81 columns across CY2017–CY2024). The 25 columns added in CY2017 are the Chronic Condition Warehouse (CCW) behavioral and physical health prevalence percentages (`Bene_CC_BH_*_Pct`, 11 cols; `Bene_CC_PH_*_Pct`, 14 cols).
    - *by Provider and Service*: **exact same 28 columns in every year CY2013–CY2024** (0 schema diffs).
 3. **Gotcha #1 — String casing shift in CY2024 (`ALL CAPS` → `Title Case`):**
-   - Verified empirically: in earlier releases (e.g. CY2013), name and address strings (`Rndrng_Prvdr_Last_Org_Name`, `Rndrng_Prvdr_First_Name`, `Rndrng_Prvdr_City`, `Rndrng_Prvdr_St1`) are uppercase (`"ENKESHAFI"`, `"CUMBERLAND"`), whereas in CY2024 they are mixed/title case (`"Enkeshafi"`, `"Bethesda"`).
+   - Verified empirically: in earlier releases (e.g. CY2013), name and address strings (`Rndrng_Prvdr_Last_Org_Name`, `Rndrng_Prvdr_First_Name`, `Rndrng_Prvdr_City`, `Rndrng_Prvdr_St1`) are uppercase (e.g. `"SMITH"`, `"BETHESDA"`), whereas in CY2024 they are mixed/title case (`"Smith"`, `"Bethesda"`).
    - **Rule for `D2`:** Always strip and `.upper()` name, city, street, and state strings during cleaning so cross-year checks and LEIE matching (`E4 C2`) do not break.
 4. **Gotcha #2 — New Medicare Part B specialties introduced on 1 Jan 2024:**
    - Under the Consolidated Appropriations Act of 2023, Medicare Part B began covering **Marriage and Family Therapists (`Marriage and Family Therapist`)** and **Mental Health / Licensed Professional Counselors (`Licensed Professional Counselor`)** starting in CY2024.

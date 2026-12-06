@@ -32,7 +32,7 @@ Status: **complete, 5 Dec 2026** (Owner: Jakub). Audited directly against live p
 
 ## 2. Kaggle Dataset (`nudratabbas/healthcare-fraud-detection-dataset`) — Detailed Audit
 
-- **Empirical inspection:** Downloaded the full archive (`kaggle_download.bin` → `healthcare_fraud_detection.csv`, **10,000 rows × 20 columns**).
+- **Empirical inspection:** Downloaded the full archive (`kaggle_download.bin` → `healthcare_fraud_detection.csv`, **10,000 rows × 20 columns**). `fetch_validation_data.py` downloads it **only to reproduce this audit**; it is never an input to the pipeline, and nothing downstream should read it.
 - **Licence:** `CC0: Public Domain` (verified from page JSON-LD metadata).
 - **Proof that the dataset is 100% synthetic (`synthetic? = YES`):**
   1. **Synthetic IDs, no NPI:** `Provider_ID` takes sequential synthetic strings `P0001`..`P0300` (`300` unique providers, ~33 claims each) and `Claim_ID` is `C0000000`..`C0009999`. There is **no NPI, UPIN, HCPCS modifier, or state-real provider entity** — it cannot be joined to CMS, LEIE, or NPPES.
@@ -44,7 +44,7 @@ Status: **complete, 5 Dec 2026** (Owner: Jakub). Audited directly against live p
      - `Patient_Age`: integers `1..95` (`mean = 49.76`, non-Medicare pediatric/adult uniform mix).
      - `Days_Between_Service_and_Claim`: integers `0..29` (`mean = 14.41`, `std = 8.49`, matching discrete `Uniform(0, 29)` theoretical `mean = 14.50`, `std = 8.65`).
      - `Is_Fraud`: synthetic binary target (`mean = 8.29%`, ~1,200× higher than real Medicare Part B LEIE annual base rate of `0.004%–0.007%`).
-- **Decision:** **Drop** completely. Do not download, cite as empirical support, or test methods on it.
+- **Decision:** **Drop** completely. Do not use it in the pipeline (beyond the one-off audit download above), cite it as empirical support, or test methods on it.
 
 ---
 

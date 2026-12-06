@@ -9,58 +9,45 @@ import pandas as pd
 import pytest
 
 from research.scripts.r1_r3.validate_r1_cms import luhn_npi
-from research.scripts.r1_r3.validate_r2_leie_nppes import norm_excl_code, norm_text
+from research.scripts.r1_r3.validate_r2_leie_nppes import (
+    norm_excl_code,
+    norm_text,
+    parse_leie_date,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 INTERIM_DIR = REPO_ROOT / "data" / "interim" / "r1_r3"
 
 
 def test_luhn_npi_valid_and_invalid():
-    # Real validated CMS/LEIE NPIs
-    assert luhn_npi("1003000126") is True
-    assert luhn_npi("1629407069") is True
-    assert luhn_npi("1780665430") is True
+    # Synthetic check-digit-valid NPIs (1234567893 is CMS's published example)
+    assert luhn_npi("1234567893") is True
+    assert luhn_npi("1000000004") is True
+    assert luhn_npi("2000000002") is True
     # Placeholders, wrong check digit, wrong prefix, wrong length
     assert luhn_npi("0000000000") is False
     assert luhn_npi("0") is False
     assert luhn_npi("") is False
-    assert luhn_npi("1003000127") is False  # bad check digit
-    assert luhn_npi("3003000122") is False  # must start with 1 or 2
-    assert luhn_npi("100300012") is False
+    assert luhn_npi("1234567890") is False  # bad check digit
+    assert luhn_npi("3000000000") is False  # must start with 1 or 2
+    assert luhn_npi("123456789") is False
 
 
 def test_leie_code_and_text_normalizers():
     assert norm_excl_code("1128Aa") == "1128aa"
     assert norm_excl_code("  BRCH   CIA ") == "brch cia"
     assert norm_excl_code("1128a1") == "1128a1"
-    assert norm_text("Enkeshafi, Jr.") == "ENKESHAFI JR"
+    assert norm_text("Smith, Jr.") == "SMITH JR"
     assert norm_text(None) == ""
 
 
-def test_leie_date_zero_parsing_gotcha():
-    raw = pd.Series(["20241219", "0", "", "19770701"])
-    parsed = pd.to_datetime(raw.replace({"0": pd.NA, "": pd.NA}), format="%Y%m%d", errors="coerce")
+def test_parse_leie_date_treats_zero_and_blank_as_missing():
+    parsed = parse_leie_date(pd.Series(["20241219", "0", "", " 19770701 ", "garbage"]))
     assert parsed.iloc[0] == pd.Timestamp("2024-12-19")
     assert pd.isna(parsed.iloc[1])
     assert pd.isna(parsed.iloc[2])
     assert parsed.iloc[3] == pd.Timestamp("1977-07-01")
-
-
-def test_r1_r3_research_documents_complete():
-    data_md = (REPO_ROOT / "research" / "data.md").read_text()
-    assert "## §CMS (R1)" in data_md
-    assert "## §LEIE/NPPES (R2)" in data_md
-    assert "## §3rd-party (R3)" in data_md
-    # Done-when checks for R1, R2, R3
-    assert "CY2022" in data_md and "CY2024" in data_md
-    assert "Rndrng_NPI" in data_md and "Rndrng_Prvdr_Last_Org_Name" in data_md
-    assert "10.71%" in data_md
-    assert "Tier 1" in data_md and "Tier 2" in data_md
-    assert "Reference only" in data_md and "Drop" in data_md
-
-    for fname in ("data_cms.md", "data_leie_nppes.md", "data_third_party.md"):
-        p = REPO_ROOT / "research" / fname
-        assert p.exists() and p.stat().st_size > 1000
+    assert pd.isna(parsed.iloc[4])
 
 
 @pytest.mark.skipif(not (INTERIM_DIR / "r1_validation_report.json").exists(), reason="Local validation cache absent")

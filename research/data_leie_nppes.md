@@ -76,10 +76,10 @@ We hid the known NPI on 150 `2021–2026` LEIE individuals, queried NPPES (`last
 
 *\*Why `T5` (`Name + State` without City/ZIP + Specialty check) is a catastrophic trap on real no-NPI rows:*
 We also tested **200 randomly sampled `2021–2026` primary-fraud no-NPI individuals** and **all 68 primary-fraud no-NPI organizations** against NPPES and CMS Part B (CY2022 + CY2024):
-- Under loose `Name + State`, **14 of 200 individuals collided with an active CMS Part B provider — and 14 of 14 (100%) were FALSE POSITIVES!** Examples caught in our audit:
-  - LEIE `NGUYEN, HANH HONG THI` (`BUS OWNER/EXEC`, Clinic, Houston TX `77089`) collided with **6 innocent Texas clinicians** named `Hanh Nguyen` (Anesthesiologist, NP, Optometrist, 3 Family Practice MDs in different ZIPs).
-  - LEIE `BRADLEY, PATTY SUE` (`EMPLOYEE`, Home Health, Palmyra VA) prefix-collided via NPPES with `Bradley, Patrick D` (Ophthalmologist, Roanoke VA).
-  - LEIE `SHERMAN, ANDREA C` (`EMPLOYEE`, Pompano Beach FL) prefix-collided via NPPES with two `Andrew Sherman` physicians in Tampa/Miami.
+- Under loose `Name + State`, **14 of 200 individuals collided with an active CMS Part B provider — and 14 of 14 (100%) were FALSE POSITIVES.** Typical collisions from the audit:
+  - A common name in Houston, TX (excluded business owner/executive at a clinic) collided with **6 unrelated Texas clinicians** sharing that first and last name (an anesthesiologist, an NP, an optometrist and 3 family-practice physicians, all at different ZIPs).
+  - An excluded home-health employee in Virginia prefix-collided via NPPES with an unrelated ophthalmologist in another Virginia city whose first name shares the same prefix.
+  - An excluded employee in Florida prefix-collided via NPPES with two unrelated physicians elsewhere in Florida whose first names differ by one letter.
 - Under our **strict City/ZIP5 + exact First/Last + compatible MI** filter (`T1–T4`), **0 of 200 no-NPI individuals** and **0 of 68 no-NPI organizations** matched any CMS Part B provider (`2 / 200` matched a non-Part-B NPPES nurse/aide record).
 
 ### 4.2 Proposed `D3` matching pipeline (locks `PLAN §7` item #3)

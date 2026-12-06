@@ -3,6 +3,13 @@
 
 Writes raw validation artifacts into `data/interim/r1_r3/` and `data/leie_snapshot.csv`
 (both git-ignored under `data/`). All downstream analysis runs offline in `validate_*.py`.
+Run from the repo root before the validators: `python research/scripts/r1_r3/fetch_validation_data.py`.
+Each step skips outputs that already exist; delete a file to re-fetch it.
+
+R1 outputs: cms_catalog_summary.json (data.json + Data API stats/columns + CSV byte sizes),
+sample_partb_{provider,service}_{year}.json (first 5,000 rows per sampled year).
+R2 outputs: cms_taxonomy_crosswalk.json, LEIE snapshot + monthly supplements, NPPES ZIP metadata,
+matching_benchmark.json. R3 outputs: r3/ (OpenMedicare, Kaggle, GitHub reference audit).
 """
 
 from __future__ import annotations
@@ -61,10 +68,137 @@ def http_size_probe(url: str, timeout: int = 25) -> dict:
     return {"_error": last_err}
 
 
+CMS_CATALOG_URL = "https://data.cms.gov/data.json"
+CMS_API = "https://data.cms.gov/data-api/v1/dataset"
+CMS_CATALOG_PATH = OUT_DIR / "cms_catalog_summary.json"
+# data.json lists one dataset entry per release, titled "<series title> : <release date>".
+CMS_SERIES = {
+    "partb_provider": "Medicare Physician & Other Practitioners - by Provider",
+    "partb_service": "Medicare Physician & Other Practitioners - by Provider and Service",
+    "taxonomy_crosswalk": "Medicare Provider and Supplier Taxonomy Crosswalk",
+}
+SAMPLE_ROWS = 5000
+SAMPLE_YEARS = {"partb_provider": (2013, 2020, 2022, 2023, 2024), "partb_service": (2013, 2022, 2024)}
+# Crosswalk release used for the R2 peer-group check (555 rows, 2021-10-29 release).
+TAXONOMY_CROSSWALK_UUID = "88bd5fb4-7b5c-4107-8131-23c485e00ef0"
+
+
+def cms_api_json(path: str, params: dict | None = None):
+    url = f"{CMS_API}/{path}"
+    if params:
+        url += "?" + urllib.parse.urlencode(params)
+    raw, _ = http_get(url, timeout=90)
+    return json.loads(raw)
+
+
+def fetch_cms_catalog_r1() -> dict:
+    """Build `cms_catalog_summary.json` from data.json plus Data API stats/columns for each API distribution."""
+    if CMS_CATALOG_PATH.exists():
+        return json.loads(CMS_CATALOG_PATH.read_text())
+
+    print(f"[R1] Downloading CMS catalog {CMS_CATALOG_URL}...")
+    raw, _ = http_get(CMS_CATALOG_URL, timeout=120)
+    datasets = json.loads(raw)["dataset"]
+
+    summary: dict = {}
+    for key, series in CMS_SERIES.items():
+        releases = [d for d in datasets if (d.get("title") or "").startswith(f"{series} : ")]
+        if not releases:
+            raise RuntimeError(f"[R1] No '{series}' releases found in {CMS_CATALOG_URL}; catalog layout may have changed.")
+
+        def start_date(d: dict) -> str:
+            temporal = d.get("temporal") or [{}]
+            return (temporal[0] if isinstance(temporal, list) else temporal).get("startDate", "")
+
+        releases.sort(key=lambda d: (start_date(d), d.get("title", "")))
+        entries, dists = [], []
+        for ds in releases:
+            temporal = ds.get("temporal") or [{}]
+            temporal = temporal[0] if isinstance(temporal, list) else temporal
+            year = int(temporal["startDate"][:4]) if temporal.get("startDate") else None
+            entries.append(
+                {
+                    "title": ds.get("title"),
+                    "identifier": ds.get("identifier"),
+                    "modified": ds.get("modified"),
+                    "temporal": temporal,
+                    "license": ds.get("license", ""),
+                    "landingPage": ds.get("landingPage"),
+                    "n_distributions": len(ds.get("distribution", [])),
+                }
+            )
+            for dist in ds.get("distribution", []):
+                access_url = dist.get("accessURL", "")
+                m = re.search(r"/dataset/([0-9a-f-]{36})/data$", access_url)
+                entry = {
+                    "dataset_title": ds.get("title"),
+                    "dataset_identifier": ds.get("identifier"),
+                    "year": year,
+                    "title": dist.get("title"),
+                    "temporal": temporal,
+                    "format": dist.get("format"),
+                    "modified": dist.get("modified") or ds.get("modified"),
+                    "uuid": m.group(1) if m else None,
+                    "accessURL": access_url,
+                    "downloadURL": dist.get("downloadURL", ""),
+                }
+                if entry["uuid"]:
+                    entry["stats"] = cms_api_json(f"{entry['uuid']}/data/stats")
+                    first = cms_api_json(f"{entry['uuid']}/data", {"size": 1})
+                    entry["sample_row"] = first[0] if first else {}
+                    entry["columns"] = list(entry["sample_row"])
+                dists.append(entry)
+        summary[key] = {"entries": entries, "distributions": dists}
+        n_api = sum(1 for d in dists if d["uuid"])
+        print(f"[R1] {key}: {len(entries)} releases, {len(dists)} distributions ({n_api} API).")
+
+    CMS_CATALOG_PATH.write_text(json.dumps(summary, indent=2))
+    return summary
+
+
+def first_api_uuid(summary: dict, key: str, year: int) -> str:
+    for dist in summary[key]["distributions"]:
+        if dist.get("year") == year and dist.get("uuid"):
+            return dist["uuid"]
+    raise RuntimeError(f"[R1] No CMS Data API distribution for {key} CY{year} in {CMS_CATALOG_PATH}.")
+
+
+def fetch_cms_samples_r1(summary: dict) -> None:
+    """Save the first SAMPLE_ROWS rows of each sampled year as `sample_partb_{provider,service}_{year}.json`."""
+    for key, years in SAMPLE_YEARS.items():
+        for year in years:
+            out = OUT_DIR / f"sample_{key}_{year}.json"
+            if out.exists():
+                continue
+            uuid = first_api_uuid(summary, key, year)
+            print(f"[R1] Sampling {SAMPLE_ROWS} rows of {key} CY{year} ({uuid})...")
+            rows = cms_api_json(f"{uuid}/data", {"size": SAMPLE_ROWS, "offset": 0})
+            if len(rows) != SAMPLE_ROWS:
+                raise RuntimeError(f"[R1] Expected {SAMPLE_ROWS} rows for {key} CY{year}, got {len(rows)}.")
+            out.write_text(json.dumps(rows))
+
+
+def fetch_taxonomy_crosswalk_r2() -> None:
+    """Save the full pinned Medicare Provider/Supplier Taxonomy Crosswalk release as `cms_taxonomy_crosswalk.json`."""
+    out = OUT_DIR / "cms_taxonomy_crosswalk.json"
+    if out.exists():
+        return
+    rows: list[dict] = []
+    while True:
+        page = cms_api_json(f"{TAXONOMY_CROSSWALK_UUID}/data", {"size": SAMPLE_ROWS, "offset": len(rows)})
+        rows.extend(page)
+        if len(page) < SAMPLE_ROWS:
+            break
+    if not rows:
+        raise RuntimeError(f"[R2] Taxonomy crosswalk {TAXONOMY_CROSSWALK_UUID} returned no rows.")
+    out.write_text(json.dumps(rows, indent=2))
+    print(f"[R2] Saved taxonomy crosswalk: {len(rows)} rows.")
+
+
 def probe_cms_csv_sizes() -> dict:
-    cat_path = OUT_DIR / "cms_catalog_summary.json"
+    cat_path = CMS_CATALOG_PATH
     if not cat_path.exists():
-        return {}
+        raise FileNotFoundError(f"{cat_path} is missing; run fetch_cms_catalog_r1() first.")
     summary = json.loads(cat_path.read_text())
     csv_dists = [
         dist
@@ -366,9 +500,15 @@ def fetch_nppes_and_matching_r2(cms_summary: dict, has_leie: bool) -> None:
     for dist in cms_summary.get("partb_provider", {}).get("distributions", []):
         if dist.get("uuid") and dist.get("columns") and dist.get("year") in (2022, 2024):
             uuids_by_yr.setdefault(dist["year"], dist["uuid"])
+    if set(uuids_by_yr) != {2022, 2024}:
+        raise RuntimeError(
+            f"[R2] CMS Part B API UUIDs for CY2022/CY2024 not found in {CMS_CATALOG_PATH} (got {sorted(uuids_by_yr)}); "
+            "refusing to run the matching benchmark without the Part B presence check."
+        )
 
     cms_presence = {str(yr): {} for yr in uuids_by_yr}
     npi_list = sorted(cand_npis)
+    failed_batches = []
     for yr, uuid in uuids_by_yr.items():
         for i in range(0, len(npi_list), 80):
             batch = npi_list[i : i + 80]
@@ -390,7 +530,11 @@ def fetch_nppes_and_matching_r2(cms_summary: dict, has_leie: bool) -> None:
                         "Rndrng_Prvdr_Ent_Cd": rec.get("Rndrng_Prvdr_Ent_Cd"),
                     }
             except Exception as exc:
-                print(f"[R2] Warning CMS batch {yr}: {exc}")
+                failed_batches.append(f"CY{yr} batch {i // 80}: {exc}")
+    if failed_batches:
+        raise RuntimeError(
+            f"[R2] {len(failed_batches)} CMS Part B presence batches failed; benchmark not saved. First: {failed_batches[0]}"
+        )
 
     bench_path.write_text(
         json.dumps(
@@ -450,6 +594,8 @@ def fetch_third_party_r3() -> None:
             om_files.append(entry)
     (r3_dir / "openmedicare_files_meta.json").write_text(json.dumps(om_files, indent=2))
 
+    # The Kaggle archive is downloaded only for the one-off R3 audit (to show it is synthetic);
+    # it is never used by the pipeline. See research/data_third_party.md §2.
     k_slug = "nudratabbas/healthcare-fraud-detection-dataset"
     try:
         k_html, _ = http_get(f"https://www.kaggle.com/datasets/{k_slug}", timeout=25, retries=2)
@@ -477,7 +623,10 @@ def fetch_third_party_r3() -> None:
 
 def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
+    fetch_cms_catalog_r1()
     cms_summary = probe_cms_csv_sizes()
+    fetch_cms_samples_r1(cms_summary)
+    fetch_taxonomy_crosswalk_r2()
     has_leie = fetch_leie_r2()
     fetch_nppes_and_matching_r2(cms_summary, has_leie)
     fetch_third_party_r3()

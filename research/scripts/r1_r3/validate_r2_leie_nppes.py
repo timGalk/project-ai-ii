@@ -10,6 +10,11 @@ from pathlib import Path
 
 import pandas as pd
 
+try:
+    from research.scripts.r1_r3.validate_r1_cms import luhn_npi
+except ModuleNotFoundError:  # run directly as a script from the repo root
+    from validate_r1_cms import luhn_npi
+
 IN_DIR = Path(os.environ.get("R1_R3_DIR", "data/interim/r1_r3"))
 LEIE_PATH = Path("data/leie_snapshot.csv")
 
@@ -28,19 +33,9 @@ SENSITIVITY_CODES = PRIMARY_FRAUD_CODES | {
 }
 
 
-def luhn_npi(npi: str) -> bool:
-    if not isinstance(npi, str) or len(npi) != 10 or not npi.isdigit() or npi[0] not in ("1", "2"):
-        return False
-    digits = "80840" + npi
-    total = 0
-    for i, ch in enumerate(digits[::-1]):
-        d = int(ch)
-        if i % 2 == 1:
-            d *= 2
-            if d > 9:
-                d -= 9
-        total += d
-    return total % 10 == 0
+def parse_leie_date(s: pd.Series) -> pd.Series:
+    """Parse LEIE YYYYMMDD date strings; LEIE writes "0" (or blank) for no date, which becomes NaT."""
+    return pd.to_datetime(s.astype(str).str.strip().replace({"0": pd.NA, "": pd.NA}), format="%Y%m%d", errors="coerce")
 
 
 def norm_excl_code(s: str) -> str:
@@ -72,7 +67,7 @@ def validate_leie() -> dict:
     df["has_upin"] = (df["UPIN"].str.strip() != "") & (df["UPIN"].str.strip() != "0")
 
     # Parse dates check (E4 gotcha)
-    excl_dt = pd.to_datetime(df["EXCLDATE"].replace("0", pd.NA).replace("", pd.NA), format="%Y%m%d", errors="coerce")
+    excl_dt = parse_leie_date(df["EXCLDATE"])
     rein_nonzero = int(((df["REINDATE"].str.strip() != "0") & (df["REINDATE"].str.strip() != "")).sum())
     waiver_nonzero = int(((df["WAIVERDATE"].str.strip() != "0") & (df["WAIVERDATE"].str.strip() != "")).sum())
 
@@ -105,7 +100,8 @@ def validate_leie() -> dict:
     npi_rows = df[df["valid_10dig_npi"]]
     n_unique_npis = int(npi_rows["NPI"].str.strip().nunique())
     n_dup_npi_rows = int(len(npi_rows) - n_unique_npis)
-    bad_luhn_npis = npi_rows[~npi_rows["valid_luhn_npi"]][["NPI", "LASTNAME", "FIRSTNAME", "BUSNAME", "EXCLTYPE", "EXCLDATE"]].to_dict(orient="records")
+    # No names in the report: it should not tie identifiable people to exclusions.
+    bad_luhn_npis = npi_rows[~npi_rows["valid_luhn_npi"]][["NPI", "EXCLTYPE", "EXCLDATE"]].to_dict(orient="records")
 
     # Why rows lack NPI in 2021-2026: breakdown by GENERAL & SPECIALTY
     rec_nonpi = df[(df["excl_year"] >= "2021") & (~df["valid_10dig_npi"])]
@@ -283,16 +279,18 @@ def validate_nppes_and_matching() -> dict:
             nonpi_strict_addr_match += 1
             if strict_nums[0] in cms_2022 or strict_nums[0] in cms_2024:
                 nonpi_strict_cms_2022_or_2024 += 1
+                # De-identified: no names, NPIs, cities or ZIPs of either the excluded or the matched person.
+                cms_rec = cms_2024.get(strict_nums[0]) or cms_2022.get(strict_nums[0]) or {}
                 nonpi_cms_details.append(
                     {
-                        "leie_name": f"{r['LASTNAME']}, {r['FIRSTNAME']} {r['MIDNAME']}".strip(),
                         "leie_specialty": r["SPECIALTY"],
-                        "leie_state_city_zip": f"{r['STATE']} / {r['CITY']} / {r['ZIP']}",
-                        "excl_date": r["EXCLDATE"],
+                        "leie_state": r["STATE"],
+                        "excl_year": r["EXCLDATE"][:4],
                         "excl_type": r["EXCLTYPE"],
-                        "matched_npi": strict_nums[0],
-                        "cms_2022": cms_2022.get(strict_nums[0]),
-                        "cms_2024": cms_2024.get(strict_nums[0]),
+                        "cms_prvdr_type": cms_rec.get("Rndrng_Prvdr_Type"),
+                        "cms_state": cms_rec.get("Rndrng_Prvdr_State_Abrvtn"),
+                        "in_cms_2022": strict_nums[0] in cms_2022,
+                        "in_cms_2024": strict_nums[0] in cms_2024,
                     }
                 )
 
