@@ -1,8 +1,8 @@
-"""Ranking metrics at K for the Healthcare Fraud Risk Ranking project (E1).
+"""Ranking metrics for the Healthcare Fraud Risk Ranking project (E1).
 
 All functions take a risk ``scores`` vector (higher = riskier) and a binary
 ``labels`` vector (1 = provider on the OIG LEIE exclusion list, our weak
-positive label; 0 = not excluded). Definitions follow PLAN.pdf section 6:
+positive label; 0 = unlabelled). Definitions follow PLAN.md:
 
 * Precision@K = positives in top K / K
 * Recall@K    = positives in top K / all positives
@@ -51,12 +51,16 @@ from typing import NamedTuple
 
 import numpy as np
 import pandas as pd
+from scipy.stats import wilcoxon
 
 KValue = int | float
 """A K value: int = absolute count, float in (0, 1] = fraction of the population."""
 
-DEFAULT_KS: tuple[KValue, ...] = (100, 500, 1000, 0.01)
-"""K values fixed before results (PLAN.pdf section 6): 100, 500, 1000, top 1%."""
+DEFAULT_KS: tuple[KValue, ...] = (0.01, 0.05)
+"""Default fractional budgets fixed before evaluation: top 1% and 5%."""
+
+HIT_COUNT_KS = (100, 500, 1000)
+"""Absolute review budgets reported as counts."""
 
 DEFAULT_MIN_GROUP_SIZE = 100
 """Default minimum peer-group size; smaller groups are skipped (open question)."""
@@ -114,14 +118,14 @@ def _object_to_numeric(arr: np.ndarray) -> np.ndarray:
     return arr
 
 
-def _validate_scores(scores: object) -> np.ndarray:
-    arr = _object_to_numeric(_as_1d(scores, "scores"))
+def _validate_scores(scores: object, name: str = "scores") -> np.ndarray:
+    arr = _object_to_numeric(_as_1d(scores, name))
     if arr.dtype == bool or not np.issubdtype(arr.dtype, np.number):
-        raise ValueError(f"scores must be numeric, got dtype {arr.dtype}.")
+        raise ValueError(f"{name} must be numeric, got dtype {arr.dtype}.")
     arr = arr.astype(np.float64)
     if not np.all(np.isfinite(arr)):
         bad = int(np.sum(~np.isfinite(arr)))
-        raise ValueError(f"scores contain {bad} NaN/inf value(s); impute or drop them first.")
+        raise ValueError(f"{name} contain {bad} NaN/inf value(s); impute or drop them first.")
     return arr
 
 
@@ -345,7 +349,7 @@ def summarize_at_k(
     ids: object | None = None,
     ties: str = "stable",
 ) -> pd.DataFrame:
-    """Tidy table with one row per K (default K = 100, 500, 1000, 1%).
+    """Tidy table with one row per K (defaults to the top 1% and 5%).
 
     Columns: k_label, k_requested, k_used, n, n_positives, base_rate, tp,
     precision, recall, lift, k_covers_all (True when the top K is the whole
@@ -355,6 +359,232 @@ def summarize_at_k(
         raise ValueError("ks must contain at least one K.")
     s, y, _, i = _validate(scores, labels, ids=ids)
     return _metrics_from_arrays(s, y, i, ks, ties)
+
+
+def hit_counts_at_k(
+    scores: object, labels: object, *, ids: object | None = None, ties: str = "stable"
+) -> pd.DataFrame:
+    """Report raw hits for the fixed 100, 500 and 1,000-provider budgets."""
+    summary = summarize_at_k(scores, labels, HIT_COUNT_KS, ids=ids, ties=ties)
+    return summary[["k_requested", "k_used", "tp"]]
+
+
+def _twice_unlabelled_rank(scores: np.ndarray, positive: np.ndarray) -> np.ndarray:
+    """For each positive, count twice the unlabelled scores below it plus ties."""
+    unlabelled = np.sort(scores[~positive])
+    labelled_scores = scores[positive]
+    return (
+        np.searchsorted(unlabelled, labelled_scores, side="left")
+        + np.searchsorted(unlabelled, labelled_scores, side="right")
+    )
+
+
+def positive_percentiles(scores: object, labels: object) -> np.ndarray:
+    """Fraction of unlabelled providers each positive outranks, with half credit for ties.
+
+    Values are in [0, 1] and follow the positives' input order. Returns an
+    empty array without positives and NaNs without unlabelled providers.
+    """
+    s, y, _, _ = _validate(scores, labels)
+    positive = y == 1
+    n_unlabelled = int((~positive).sum())
+    if not n_unlabelled:
+        return np.full(len(y), np.nan)
+    return _twice_unlabelled_rank(s, positive) / (2 * n_unlabelled)
+
+
+def roc_auc(scores: object, labels: object) -> float:
+    """Rank-based ROC AUC with average ranks for ties, or NaN for a single class."""
+    percentiles = positive_percentiles(scores, labels)
+    return float(percentiles.mean()) if percentiles.size else float("nan")
+
+
+def recall_curve(
+    scores: object,
+    labels: object,
+    *,
+    payments: object | None = None,
+    ids: object | None = None,
+    ties: str = "stable",
+) -> pd.DataFrame:
+    """Recall at every ranked prefix, including the empty prefix.
+
+    Returns the number of providers reviewed, their share of the cohort, and
+    recall. When payments are supplied, also returns the prefix's share of
+    total payments. Undefined shares or recall are NaN.
+    """
+    _check_index_alignment(
+        {"scores": scores, "labels": labels, "payments": payments, "ids": ids}
+    )
+    s, y, _, i = _validate(scores, labels, ids=ids)
+    order = _ranking(s, y, i, ties)
+    k = np.arange(len(y) + 1)
+    hits = np.r_[0, np.cumsum(y[order])]
+    n_positives = hits[-1]
+    result = pd.DataFrame({
+        "k_used": k,
+        "provider_share": k / len(y),
+        "recall": hits / n_positives if n_positives else np.nan,
+    })
+    if payments is not None:
+        values = _validate_scores(payments, "payments")
+        if len(values) != len(y):
+            raise ValueError("length mismatch: payments must have one value per provider.")
+        if (values < 0).any():
+            raise ValueError("payments must be non-negative.")
+        cumulative = np.r_[0, np.cumsum(values[order])]
+        total = cumulative[-1]
+        if not np.isfinite(total):
+            raise ValueError("total payments must be finite.")
+        result["payment_share"] = cumulative / total if total else np.nan
+    return result
+
+
+def _validate_pair(
+    scores_a: object, scores_b: object, labels: object, ids: object | None = None
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray | None]:
+    _check_index_alignment({"scores_a": scores_a, "scores_b": scores_b, "labels": labels, "ids": ids})
+    a, y, _, i = _validate(scores_a, labels, ids=ids)
+    b = _validate_scores(scores_b, "scores_b")
+    if len(a) != len(b):
+        raise ValueError(f"length mismatch: scores_a has {len(a)} rows, scores_b has {len(b)}.")
+    return a, b, y, i
+
+
+class WilcoxonResult(NamedTuple):
+    """Two-sided Wilcoxon signed-rank statistic and p-value."""
+
+    statistic: float
+    pvalue: float
+
+
+def wilcoxon_paired(scores_a: object, scores_b: object, labels: object) -> WilcoxonResult:
+    """Compare the percentile ranks of the same positives across two rankings."""
+    a, b, y, _ = _validate_pair(scores_a, scores_b, labels)
+    positive = y == 1
+    if not positive.any() or positive.all():
+        return WilcoxonResult(np.nan, np.nan)
+    # A common denominator cancels in the signed ranks. Integer differences
+    # preserve ties that subtraction of the fractions could lose to rounding.
+    differences = _twice_unlabelled_rank(a, positive) - _twice_unlabelled_rank(b, positive)
+    if not differences.any():
+        return WilcoxonResult(0.0, 1.0)
+    result = wilcoxon(differences)
+    return WilcoxonResult(float(result.statistic), float(result.pvalue))
+
+
+def _bootstrap_ranking(
+    scores: np.ndarray, y: np.ndarray, ids: np.ndarray | None, ties: str
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return the positive order and each unlabelled row's three position bounds.
+
+    The bounds count positives ahead in the ranking, and positives with
+    strictly greater and greater-or-equal scores. Only the first bound uses
+    deterministic tie-breaking. The other two give AUC's half credit.
+    """
+    order = _ranking(scores, y, ids, ties)
+    positive = y == 1
+    ranked_positive = positive[order]
+    ranked_positions = np.empty_like(order)
+    ranked_positions[order] = np.arange(len(order))
+    positive_order = np.searchsorted(np.flatnonzero(positive), order[ranked_positive])
+    negative_positions = ranked_positions[~positive]
+    positions_ahead = np.searchsorted(np.flatnonzero(ranked_positive), negative_positions)
+    descending_score_keys = -scores[order[ranked_positive]]
+    negative_score_keys = -scores[~positive]
+    bins = np.column_stack((
+        positions_ahead,
+        np.searchsorted(descending_score_keys, negative_score_keys, side="left"),
+        np.searchsorted(descending_score_keys, negative_score_keys, side="right"),
+    ))
+    return positive_order, bins
+
+
+def _bootstrap_metrics(
+    positive_counts: np.ndarray,
+    negative_counts: np.ndarray,
+    positive_order: np.ndarray,
+    bins: np.ndarray,
+    k: int,
+) -> tuple[float, float]:
+    ordered_positives = positive_counts[positive_order]
+    positive_prefix = np.r_[0, np.cumsum(ordered_positives)]
+    n_positive = positive_prefix[-1]
+    negative_prefix = np.bincount(
+        bins[:, 0], weights=negative_counts, minlength=len(positive_prefix),
+    ).cumsum()
+    before_positive = negative_prefix[:-1] + positive_prefix[:-1]
+    hits = np.clip(k - before_positive, 0, ordered_positives).sum()
+    winning_pairs_twice = np.dot(
+        negative_counts, positive_prefix[bins[:, 1]] + positive_prefix[bins[:, 2]],
+    )
+    return (
+        winning_pairs_twice / (2 * int(n_positive) * int(negative_counts.sum())),
+        hits / n_positive,
+    )
+
+
+def paired_bootstrap(
+    scores_a: object,
+    scores_b: object,
+    labels: object,
+    n: int = 10_000,
+    seed: int = 0,
+    *,
+    ids: object | None = None,
+    ties: str = "stable",
+) -> pd.DataFrame:
+    """Point estimates and 95% percentile intervals for AUC and Recall@1%.
+
+    Returns rows for ranking A, ranking B, and the paired difference A minus B.
+    Each replicate resamples positives and unlabelled providers separately,
+    holds the model scores fixed, and shares the provider draw between rankings.
+    Bootstrap copies of a row keep that row's original tie position.
+    """
+    if isinstance(n, bool) or not isinstance(n, Integral) or n < 1:
+        raise ValueError("n must be a positive number of bootstrap replicates.")
+    a, b, y, i = _validate_pair(scores_a, scores_b, labels, ids)
+    k = resolve_k(0.01, len(y))
+    n_positive = int(y.sum())
+    n_unlabelled = len(y) - n_positive
+    if n_positive and n_unlabelled:
+        order_a, bins_a = _bootstrap_ranking(a, y, i, ties)
+        order_b, bins_b = _bootstrap_ranking(b, y, i, ties)
+        # Unlabelled rows in the same joint bin affect both metrics identically.
+        # Drawing counts for the joint bins preserves the pairing while making
+        # each replicate depend on the number of bins, not the cohort size.
+        joint_bins, counts = np.unique(
+            np.column_stack((bins_a, bins_b)), axis=0, return_counts=True,
+        )
+        bins_a, bins_b = joint_bins[:, :3], joint_bins[:, 3:]
+        estimate_a = _bootstrap_metrics(np.ones(n_positive, dtype=int), counts, order_a, bins_a, k)
+        estimate_b = _bootstrap_metrics(np.ones(n_positive, dtype=int), counts, order_b, bins_b, k)
+
+        rng = np.random.default_rng(seed)
+        positive_probs = np.full(n_positive, 1 / n_positive)
+        negative_probs = counts / n_unlabelled
+        draws = np.empty((n, 2, 2))
+        for replicate in range(n):
+            pos_draw = rng.multinomial(n_positive, positive_probs)
+            neg_draw = rng.multinomial(n_unlabelled, negative_probs)
+            draws[replicate, 0] = _bootstrap_metrics(pos_draw, neg_draw, order_a, bins_a, k)
+            draws[replicate, 1] = _bootstrap_metrics(pos_draw, neg_draw, order_b, bins_b, k)
+    else:
+        recall = recall_at_k(a, y, 0.01, ids=i, ties=ties)
+        estimate_a = estimate_b = (np.nan, recall)
+        draws = np.broadcast_to(estimate_a, (1, 2, 2))
+
+    estimates = np.asarray([estimate_a, estimate_b])
+    estimates = np.vstack((estimates, estimates[0] - estimates[1]))
+    samples = np.concatenate((draws, (draws[:, 0] - draws[:, 1])[:, None, :]), axis=1)
+    lower, upper = np.quantile(samples, (0.025, 0.975), axis=0)
+    return pd.DataFrame({
+        "metric": ["roc_auc", "recall_at_1pct"] * 3,
+        "comparison": np.repeat(["a", "b", "a_minus_b"], 2),
+        "estimate": estimates.ravel(),
+        "ci_low": lower.ravel(),
+        "ci_high": upper.ravel(),
+    })
 
 
 class PeerGroupResult(NamedTuple):
@@ -434,14 +664,22 @@ def peer_group_summary(
 __all__ = [
     "DEFAULT_KS",
     "DEFAULT_MIN_GROUP_SIZE",
+    "HIT_COUNT_KS",
     "TIE_MODES",
     "PeerGroupResult",
+    "WilcoxonResult",
+    "hit_counts_at_k",
     "k_label",
     "lift_at_k",
+    "paired_bootstrap",
     "peer_group_summary",
+    "positive_percentiles",
     "precision_at_k",
     "rank_order",
     "recall_at_k",
+    "recall_curve",
     "resolve_k",
+    "roc_auc",
     "summarize_at_k",
+    "wilcoxon_paired",
 ]
