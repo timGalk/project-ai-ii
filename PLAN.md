@@ -12,8 +12,8 @@ Rank Medicare providers by **fraud risk** using public CMS billing data. Confirm
 
 | In scope | Out of scope |
 |---|---|
-| CMS Part B (by Provider + by Provider & Service), LEIE, NPPES | Deployment, cloud, real-time scoring, dashboard |
-| Batch risk ranking + SHAP reasons per provider | Part D, DMEPOS, Outpatient (only if time is left) |
+| CMS Part B *by Provider* (CY2022, CY2024), LEIE | Deployment, cloud, real-time scoring, dashboard |
+| Batch risk ranking + SHAP reasons per provider | *by Provider & Service* (HCPCS-level), NPPES, name-based matching, Part D, DMEPOS, Outpatient (only if time is left) |
 | Offline evaluation with LEIE @K metrics vs. baselines | Production metrics (mention in the write-up only) |
 
 ## 2. What we hand in on 10 Dec
@@ -70,7 +70,7 @@ Task IDs: `R` = research · `D` = data · `E` = evaluation · `M` = model / lead
 
 | ID | Owner | Task | Output | Done when | Needs |
 |---|---|---|---|---|---|
-| M3 | Timur | Features: volume, charge/payment ratios, peer-group deviations (specialty × state), HCPCS mix | `src/features/` | Feature table per NPI × year | D2 |
+| M3 | Timur | Per-unit features from *by Provider* (no volume): services/bene, standardised payment per bene and per service, markup, drug share, risk-adjusted payment | `src/features/` | Feature table per NPI × year | D2 |
 | M4 | Timur | Model (method from R6) → risk score per provider | `src/model/` + ranked list | Scores produced for the test year | M3, E2 |
 | M5 | Timur | SHAP: top 3 reasons per provider in the top K | Column in the ranked list | Reasons exist for every top-K row | M4 |
 | E5 | Nazarii | Final eval: model vs. baselines, out-of-time, peer groups | `reports/evaluation.md` | Table with all K values filled | M4, E3, E4 |
@@ -112,15 +112,23 @@ Proposed after research ([research/metrics.md](research/metrics.md)). We expect 
 
 Primary metrics and K are **fixed before we look at results**. Results are worded as "retrieves OIG-excluded providers", not "detects fraud". Absolute precision is only a lower bound.
 
-## 7. Decisions (locked in M1)
+## 7. Decisions (locked in M1, 7 Dec 2026)
 
-- [ ] Data years: which are for features, which for the label window, which for the test
-- [ ] Fraud-relevant LEIE exclusion types
-- [ ] Matching approach for LEIE records without an NPI + minimum acceptable match precision
-- [ ] Peer group: specialty only, or specialty × state
-- [ ] MVP method (from R6)
-- [ ] Use OpenMedicare features: yes or no
-- [ ] Primary metrics: AUC + Recall@1% (proposed in §6), with Recall@5% as secondary
+Sources: `research/data.md` (R1–R3), `research/evaluation.md` (R4–R6), `research/metrics.md`. Concrete next steps per person: [NEXT.md](NEXT.md).
+
+- [x] **Data years:** train = CY2022 features, labels 2023-01-01 → 2024-12-31. Test = CY2024 features, labels 2025-01-01 → **2026-10-20** (cutoff).
+- [x] **LEIE snapshot:** OIG has already replaced the 2026-10-20 file with the November release, so the **label cutoff** is what's fixed, not the file.
+  - Use Nazarii's saved 2026-10-20 copy if he still has it (shared privately, never committed). Otherwise use the current `UPDATED.csv` and cap labels at 2026-10-20 in E2.
+  - Record the SHA-256 and `max(EXCLDATE)` in `data/raw/manifest.json`.
+  - Add back reinstatements from the 2501–2610 supplements for the test window.
+  - Expect test positives to be close to, but not exactly, 51.
+- [x] **Fraud-relevant exclusion types:** primary = `1128a1, 1128a3, 1128b1, 1128b7, 1128aa`. `1128aa` is kept, and the report notes that its meaning isn't confirmed by OIG (32 NPIs). The R4 sensitivity set is reported as a secondary result.
+- [x] **Matching:** exact NPI match only (Tier 1) for all reported numbers. Name-based matching (Tier 2) is dropped for the MVP, because it adds only about 0–5 positives (R2). D4 gate: ≥95% precision on 50 hand-checked NPI matches.
+- [x] **Peer group:** specialty only (`Rndrng_Prvdr_Type`), at least 30 providers in **train**, with a national fallback by `Ent_Cd` for smaller or new specialties. Geography is handled by the `Stdzd_Amt` columns.
+- [x] **MVP method:** composite robust peer z-score. Median/MAD are fitted on CY2022 only, the score is `mean(clip(z, 0))` over per-unit features, and volume stays out of the score. Isolation Forest is a sanity check only. PU learning is out.
+- [x] **OpenMedicare:** not used (reference only).
+- [x] **Metrics:** primary = AUC + Recall@1% with 95% bootstrap CIs, plus a paired bootstrap and a Wilcoxon test vs. each baseline. Secondary = Recall@5%, Lift, recall curves, AP. Hits at 100/500/1000 are reported as counts only.
+- [x] **Scope cuts for the deadline:** no *by Provider & Service* file, no NPPES, no name matching. Peer-group metrics are descriptive only.
 
 ## 8. Risks
 
