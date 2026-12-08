@@ -8,19 +8,104 @@ import pytest
 
 from src.eval.metrics import (
     DEFAULT_KS,
+    hit_counts_at_k,
     k_label,
     lift_at_k,
+    paired_bootstrap,
     peer_group_summary,
+    positive_percentiles,
     precision_at_k,
     rank_order,
     recall_at_k,
+    recall_curve,
     resolve_k,
+    roc_auc,
     summarize_at_k,
+    wilcoxon_paired,
 )
 
 # n = 10, positives at positions 0, 2, 5 -> n_pos = 3, base rate = 0.3.
 SCORES = [0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2, 0.1, 0.0]
 LABELS = [1, 0, 1, 0, 0, 1, 0, 0, 0, 0]
+
+
+def test_auc_is_mean_positive_percentile_with_half_credit_for_ties():
+    scores = [2, 3, 1, 2, 3]
+    labels = [1, 0, 0, 0, 1]
+    assert positive_percentiles(scores, labels) == pytest.approx([0.5, 5 / 6])
+    assert roc_auc(scores, labels) == pytest.approx(2 / 3)
+    assert roc_auc(scores[::-1], labels[::-1]) == pytest.approx(2 / 3)
+    assert roc_auc([2, 1], [1, 0]) == 1
+    assert roc_auc([1, 2], [1, 0]) == 0
+
+
+@pytest.mark.parametrize("labels", [[0, 0], [1, 1]])
+def test_auc_and_wilcoxon_are_undefined_for_one_class(labels):
+    assert math.isnan(roc_auc([1, 2], labels))
+    assert math.isnan(wilcoxon_paired([1, 2], [2, 1], labels).pvalue)
+
+
+def test_recall_curve_uses_ranked_prefix_for_provider_and_payment_budgets():
+    scores, labels, payments, ids = [2, 1, 2], [1, 1, 0], [10, 0, 30], [20, 10, 5]
+    curve = recall_curve(scores, labels, payments=payments, ids=ids)
+    assert curve["provider_share"].tolist() == pytest.approx([0, 1 / 3, 2 / 3, 1])
+    assert curve["payment_share"].tolist() == pytest.approx([0, 0.75, 1, 1])
+    assert curve["recall"].tolist() == [0, 0, 0.5, 1]
+    assert curve["recall"].iloc[2] == recall_at_k(scores, labels, 2, ids=ids)
+    assert recall_curve([2, 1], [0, 0])["recall"].isna().all()
+    assert recall_curve([2, 1], [0, 1], payments=[0, 0])["payment_share"].isna().all()
+    with pytest.raises(ValueError, match="non-negative"):
+        recall_curve(scores, labels, payments=[-1, 1, 1])
+
+
+def test_absolute_budgets_produce_only_hit_counts():
+    hits = hit_counts_at_k([3, 2, 1], [0, 1, 1])
+    assert hits.to_dict("list") == {
+        "k_requested": [100, 500, 1000], "k_used": [3, 3, 3], "tp": [2, 2, 2],
+    }
+
+
+def test_wilcoxon_pairs_the_same_providers_and_handles_identical_percentiles():
+    labels = [1, 0, 1, 0]
+    scores_a = [3, 2, 1, 0]
+    assert wilcoxon_paired(scores_a, scores_a, labels) == (0, 1)
+    # Both rankings have the same distribution of positive percentiles.
+    # The providers swap percentiles, so the signed ranks are non-zero.
+    assert wilcoxon_paired(scores_a, [1, 2, 3, 0], labels) == (1.5, 1)
+
+
+def test_paired_metrics_reject_misaligned_series():
+    scores_a = pd.Series([2, 1], index=["provider-a", "provider-b"])
+    scores_b = scores_a.iloc[::-1]
+    for metric in (wilcoxon_paired, paired_bootstrap):
+        with pytest.raises(ValueError, match="different indices"):
+            metric(scores_a, scores_b, [0, 1])
+
+
+def test_paired_bootstrap_reports_point_estimates_and_reproducible_intervals():
+    a, b, labels = [2, 2, 3, 0], [0, 1, 1, 2], [0, 1, 1, 0]
+    result = paired_bootstrap(a, b, labels, n=500, seed=10).set_index(["metric", "comparison"])
+    assert result.loc[("roc_auc", "a"), "estimate"] == roc_auc(a, labels)
+    assert result.loc[("roc_auc", "b"), "estimate"] == roc_auc(b, labels)
+    difference = result.loc[("recall_at_1pct", "a_minus_b")]
+    assert difference["estimate"] == recall_at_k(a, labels, 0.01) - recall_at_k(b, labels, 0.01)
+    assert difference["ci_low"] == -0.5
+    assert difference["ci_high"] == 0.5
+    pd.testing.assert_frame_equal(
+        result, paired_bootstrap(a, b, labels, n=500, seed=10).set_index(["metric", "comparison"]),
+    )
+    identical = paired_bootstrap(a, a, labels, n=20).query('comparison == "a_minus_b"')
+    assert (identical[["estimate", "ci_low", "ci_high"]] == 0).all().all()
+
+
+@pytest.mark.parametrize("labels", [[0, 0], [1, 1]])
+def test_paired_bootstrap_keeps_defined_recall_if_auc_is_undefined(labels):
+    result = paired_bootstrap([1, 2], [2, 1], labels, n=10).set_index(["metric", "comparison"])
+    assert result.loc["roc_auc"].isna().all().all()
+    expected_recall = recall_at_k([1, 2], labels, 0.01)
+    assert result.loc[("recall_at_1pct", "a")].tolist() == pytest.approx(
+        [expected_recall] * 3, nan_ok=True,
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -178,7 +263,7 @@ def test_zero_positives_gives_nan_not_crash():
 # Summary table
 # --------------------------------------------------------------------------- #
 def test_default_ks_are_fixed():
-    assert DEFAULT_KS == (100, 500, 1000, 0.01)
+    assert DEFAULT_KS == (0.01, 0.05)
 
 
 def test_summary_default_ks():
@@ -187,8 +272,8 @@ def test_summary_default_ks():
     scores = rng.random(n)
     labels = (rng.random(n) < 0.05).astype(int)
     table = summarize_at_k(scores, labels)
-    assert table["k_label"].tolist() == ["100", "500", "1000", "1%"]
-    assert table["k_used"].tolist() == [100, 500, 1000, 20]
+    assert table["k_label"].tolist() == ["1%", "5%"]
+    assert table["k_used"].tolist() == [20, 100]
     assert list(table.columns) == [
         "k_label",
         "k_requested",
@@ -204,8 +289,7 @@ def test_summary_default_ks():
     ]
     assert not table["k_covers_all"].any()
     for _, row in table.iterrows():
-        k = row["k_requested"]
-        k = int(k) if row["k_label"] != "1%" else 0.01
+        k = float(row["k_requested"])
         assert row["precision"] == pytest.approx(precision_at_k(scores, labels, k))
         assert row["recall"] == pytest.approx(recall_at_k(scores, labels, k))
         assert row["lift"] == pytest.approx(lift_at_k(scores, labels, k))
