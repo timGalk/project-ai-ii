@@ -34,7 +34,7 @@ import pandas as pd
 
 from src.data.clean import NPI_COL, YEAR_COL
 from src.data.clean import OUT_PATH as PARTB_PATH
-from src.data.download import MANIFEST_NAME, RAW_DIR, sha256_file
+from src.data.download import MANIFEST_NAME, RAW_DIR, rein_supplement_urls, sha256_file
 
 OUT_PATH = Path("data/processed/labels_raw.parquet")
 REPORT_PATH = Path("reports/d3_match_counts.md")
@@ -94,16 +94,21 @@ def events_from_leie(raw: pd.DataFrame, source_file: str) -> pd.DataFrame:
 
 
 def leie_files(raw_dir: Path, verify: bool = True) -> list[str]:
-    """Manifest names of the snapshot and reinstatement files, sha256-checked."""
+    """Verify the manifest contains the snapshot and every planned reinstatement file."""
     manifest_path = raw_dir / MANIFEST_NAME
     if not manifest_path.exists():
         raise FileNotFoundError(f"{manifest_path} not found; run `python -m src.data.download` first")
     files = json.loads(manifest_path.read_text())["files"]
-    names = [SNAPSHOT_NAME, *sorted(n for n in files if n.startswith(REIN_PREFIX))]
     if SNAPSHOT_NAME not in files:
         raise FileNotFoundError(f"{SNAPSHOT_NAME} is not in {manifest_path}; re-run the download")
-    if len(names) == 1:
-        raise FileNotFoundError(f"no reinstatement files in {manifest_path}; re-run the download")
+    required = {f"{REIN_PREFIX}{url.rsplit('/', 1)[-1]}" for url in rein_supplement_urls()}
+    missing = required.difference(files)
+    if missing:
+        raise FileNotFoundError(
+            f"{manifest_path} is missing required reinstatement files: "
+            f"{', '.join(sorted(missing))}; re-run the download"
+        )
+    names = [SNAPSHOT_NAME, *sorted(n for n in files if n.startswith(REIN_PREFIX))]
     for name in names:
         if verify and sha256_file(raw_dir / name) != files[name]["sha256"]:
             raise ValueError(f"{raw_dir / name} does not match the sha256 in {manifest_path}; re-run the download")

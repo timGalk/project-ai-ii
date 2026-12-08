@@ -78,8 +78,17 @@ def raw_dir(tmp_path):
     leie(("A", "1234567893", "1128a1", "20250115", "0"), ("B", "", "1128b4", "20250115", "0")).to_csv(
         raw / match.SNAPSHOT_NAME, index=False
     )
-    leie(("C", "1000000004", "1128b7", "20240301", "20250210")).to_csv(raw / "leie_rein/2502rein.csv", index=False)
-    files = {n: {"sha256": hashlib.sha256((raw / n).read_bytes()).hexdigest()} for n in (match.SNAPSHOT_NAME, "leie_rein/2502rein.csv")}
+    months = [f"25{m:02d}" for m in range(1, 13)] + [f"26{m:02d}" for m in range(1, 11)]
+    supplements = [f"leie_rein/{month}rein.csv" for month in months]
+    for name in supplements:
+        pd.DataFrame(columns=HEADER).to_csv(raw / name, index=False)
+    leie(("C", "1000000004", "1128b7", "20240301", "20250210")).to_csv(
+        raw / "leie_rein/2502rein.csv", index=False
+    )
+    files = {
+        name: {"sha256": hashlib.sha256((raw / name).read_bytes()).hexdigest()}
+        for name in (match.SNAPSHOT_NAME, *supplements)
+    }
     files[match.SNAPSHOT_NAME].update(fetched_at="2026-12-08T00:00:00Z")
     manifest = {"files": files, "leie": {"rows": 2, "max_excldate": "2025-01-15"}}
     (raw / "manifest.json").write_text(json.dumps(manifest))
@@ -97,6 +106,7 @@ def test_run_end_to_end(tmp_path, raw_dir):
     text = report.read_text()
     assert "| 2025 | 1 | 1 | 1 | 0 | 1 | 1 | 1 |" in text
     assert "| total |" in text and "max EXCLDATE 2025-01-15" in text
+    assert "Reinstatement files: 22" in text
     assert "LASTNAME" not in text and "| A " not in text  # aggregate counts only
 
 
@@ -108,6 +118,21 @@ def test_run_refuses_changed_file(tmp_path, raw_dir):
     with pytest.raises(ValueError, match="sha256"):
         match.run(raw_dir, tmp_path / "x.parquet", partb, tmp_path / "r.md")
     assert not (tmp_path / "x.parquet").exists()
+
+
+def test_run_refuses_incomplete_reinstatement_manifest(tmp_path, raw_dir):
+    manifest_path = raw_dir / "manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    del manifest["files"]["leie_rein/2603rein.csv"]
+    manifest_path.write_text(json.dumps(manifest))
+    partb = tmp_path / "partb.parquet"
+    out, report = tmp_path / "labels_raw.parquet", tmp_path / "d3.md"
+    pd.DataFrame({"Rndrng_NPI": ["1234567893"], "year": [2024]}).to_parquet(partb)
+
+    with pytest.raises(FileNotFoundError, match=r"missing required reinstatement.*2603rein\.csv"):
+        match.run(raw_dir, out, partb, report)
+    assert not out.exists()
+    assert not report.exists()
 
 
 def test_run_needs_partb_for_counts(tmp_path, raw_dir):
