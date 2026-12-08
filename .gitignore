@@ -6,8 +6,8 @@ __pycache__/
 .DS_Store
 
 # Data (never commit raw or intermediate data; commit download scripts instead)
-data/
-results/
+/data/
+/results/
 
 # Local AI-agent / editor files
 AGENT-BRIEFS.md
