@@ -9,7 +9,7 @@ import pytest
 from src.eval.baselines import MAD_SCALE
 from src.features.build import ENTITY_COL, FEATURES, NPI_COL, SPECIALTY_COL, YEAR_COL
 from src.model.iforest import isolation_forest_scores
-from src.model.peer_z import LOG_FEATURES, PeerZModel, main
+from src.model.peer_z import LOG_FEATURES, MODEL_FEATURES, PeerZModel, main
 
 
 def feature_table(year=2022, sizes=None, seed=0):
@@ -50,10 +50,10 @@ def test_provider_far_above_peers_ranks_first_and_far_below_scores_zero(model):
 
 def test_contributions_sum_to_score_and_match_clipped_mean_z(model):
     out = model.score(feature_table(year=2024, seed=1))
-    contrib = out[[f"contrib_{f}" for f in FEATURES]].to_numpy()
+    contrib = out[[f"contrib_{f}" for f in MODEL_FEATURES]].to_numpy()
     assert np.allclose(contrib.sum(axis=1), out["score"])
     assert (contrib >= 0).all()
-    z = np.nan_to_num(out[[f"z_{f}" for f in FEATURES]].to_numpy(), nan=0.0)
+    z = np.nan_to_num(out[[f"z_{f}" for f in MODEL_FEATURES]].to_numpy(), nan=0.0)
     assert np.allclose(np.clip(z, 0, model.z_cap).mean(axis=1), out["score"])
 
 
@@ -100,7 +100,7 @@ def test_missing_feature_contributes_zero(model):
 
 def test_z_cap_limits_a_single_extreme_feature(model):
     out = model.score(pd.DataFrame([one("1999999990", markup=1e9)]))
-    assert out["contrib_markup"].iloc[0] == pytest.approx(model.z_cap / len(FEATURES))
+    assert out["contrib_markup"].iloc[0] == pytest.approx(model.z_cap / len(MODEL_FEATURES))
     uncapped = PeerZModel(z_cap=None).fit(feature_table()).score(pd.DataFrame([one("1999999990", markup=1e9)]))
     assert uncapped["contrib_markup"].iloc[0] > out["contrib_markup"].iloc[0]
 
@@ -130,7 +130,7 @@ def test_score_before_fit_and_bad_min_peers_raise():
 def test_stats_frame_lists_every_level(model):
     st = model.stats_frame()
     assert set(st["level"]) == {"group", "fallback", "global"}
-    assert set(st["feature"]) == set(FEATURES)
+    assert set(st["feature"]) == set(MODEL_FEATURES)
     assert (st["scale"] > 0).all()
     assert "Rare" not in set(st.loc[st["level"] == "group", "key"])
 
@@ -138,6 +138,27 @@ def test_stats_frame_lists_every_level(model):
 def test_log_features_exclude_shares():
     assert "drug_pymt_share" not in LOG_FEATURES
     assert "markup" in LOG_FEATURES
+
+
+def test_drug_share_is_not_a_model_feature():
+    assert "drug_pymt_share" in FEATURES  # still computed by M3
+    assert "drug_pymt_share" not in MODEL_FEATURES
+    assert len(MODEL_FEATURES) == 5
+
+
+def test_realistic_mostly_zero_drug_share_does_not_break_fit():
+    # Real CY2022: ~76% of providers bill no Part B drugs, so the share's MAD is 0
+    # in most specialties and nationally. The default model must still fit and score.
+    train = feature_table()
+    rng = np.random.default_rng(3)
+    train["drug_pymt_share"] = np.where(rng.random(len(train)) < 0.76, 0.0, rng.uniform(0, 0.5, len(train)))
+    model = PeerZModel().fit(train)
+    out = model.score(feature_table(year=2024, seed=4))
+    assert "z_drug_pymt_share" not in out.columns
+    assert np.isfinite(out["score"]).all()
+    # Including it explicitly reproduces the failure Jakub saw on real data.
+    with pytest.raises(ValueError, match="no spread"):
+        PeerZModel(features=FEATURES).fit(train)
 
 
 def test_cli_end_to_end(tmp_path):
