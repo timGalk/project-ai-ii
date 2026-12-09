@@ -15,6 +15,11 @@ Because the score is a plain sum of per-feature terms, each term
 score (its SHAP value up to the constant baseline), and the top-3 contributions
 are the provider's reasons (M5).
 
+Features: the five per-unit ratios in :data:`MODEL_FEATURES`. ``drug_pymt_share``
+is computed by M3 but left out of the model: on CY2022, 76% of providers bill no
+Part B drugs, so its MAD is 0 in 80 of 97 specialties and nationally, and where
+it isn't, the MAD is tiny and z hits the cap (Jakub's D2 check, PR #9).
+
 Peer fallback, per feature: specialty (>= ``min_peers`` train providers with a
 value and a non-zero MAD) -> national entity type (``Rndrng_Prvdr_Ent_Cd``)
 -> everyone. Specialties that are new in the test year (e.g. 2024 LPCs and
@@ -39,6 +44,9 @@ import pandas as pd
 from src.eval.baselines import MAD_SCALE
 from src.features.build import ENTITY_COL, FEATURES, NPI_COL, SPECIALTY_COL, YEAR_COL, build_features
 
+#: Features the model scores (see module docstring for why drug_pymt_share is excluded).
+MODEL_FEATURES = tuple(f for f in FEATURES if f != "drug_pymt_share")
+
 #: Ratio features modelled on the log scale (multiplicative deviations); shares stay linear.
 LOG_FEATURES = frozenset(f for f in FEATURES if f != "drug_pymt_share")
 
@@ -46,7 +54,7 @@ LEVELS = ("group", "fallback", "global")
 N_REASONS = 3
 
 
-def transform_features(df: pd.DataFrame, features=FEATURES, log_features=LOG_FEATURES) -> pd.DataFrame:
+def transform_features(df: pd.DataFrame, features=MODEL_FEATURES, log_features=LOG_FEATURES) -> pd.DataFrame:
     """Feature matrix used by the model: log for ratio features (non-positive -> NaN)."""
     out = pd.DataFrame(index=df.index)
     for f in features:
@@ -69,7 +77,7 @@ def _robust_stats(x: pd.Series, keys: pd.Series) -> pd.DataFrame:
 class PeerZModel:
     """Robust peer z-score. Call :meth:`fit` on the train year, then :meth:`score`."""
 
-    features: tuple[str, ...] = FEATURES
+    features: tuple[str, ...] = MODEL_FEATURES
     log_features: frozenset[str] = LOG_FEATURES
     min_peers: int = 30
     z_cap: float | None = 10.0

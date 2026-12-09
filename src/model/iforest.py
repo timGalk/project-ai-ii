@@ -15,14 +15,14 @@ import numpy as np
 import pandas as pd
 from sklearn.ensemble import IsolationForest
 
-from src.features.build import FEATURES, NPI_COL
-from src.model.peer_z import LOG_FEATURES, transform_features
+from src.features.build import NPI_COL
+from src.model.peer_z import LOG_FEATURES, MODEL_FEATURES, transform_features
 
 
 def isolation_forest_scores(
     train: pd.DataFrame,
     test: pd.DataFrame,
-    features: Sequence[str] = FEATURES,
+    features: Sequence[str] = MODEL_FEATURES,
     seeds: Sequence[int] = (0, 1, 2, 3, 4),
     n_estimators: int = 200,
 ) -> pd.Series:
