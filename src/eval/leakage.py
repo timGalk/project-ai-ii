@@ -352,9 +352,13 @@ def main() -> None:
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument(
         "--train-positive-policy",
-        choices=("exclude", "include"),
+        choices=("exclude", "include", "not_applicable"),
         default=None,
-        help="Team decision: remove train positives from test, or retain them as future-event predictions.",
+        help=(
+            "Team decision: exclude train positives from test, include them as future-event "
+            "predictions, or use not_applicable when no train positives are eligible in test "
+            "(derived automatically when omitted)."
+        ),
     )
     args = parser.parse_args()
     result, report = audit(args.root, args.train_positive_policy)
