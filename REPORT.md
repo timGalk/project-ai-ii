@@ -9,7 +9,7 @@
 
 ## Summary
 
-We rank ~1.3M Medicare Part B providers by billing-fraud risk using only public CMS data. Confirmed fraud labels barely exist, so we don't train a yes/no classifier. Each provider is scored by how far it bills **above its specialty peers** on six per-unit measures, and every score comes with its top-3 reasons. We evaluate out of time: the model is fitted on 2022 billing and tested on 2024 billing against providers excluded by the HHS-OIG in 2025–2026.
+We rank ~1.3M Medicare Part B providers by billing-fraud risk using only public CMS data. Confirmed fraud labels barely exist, so we don't train a yes/no classifier. Each provider is scored by how far it bills **above its specialty peers** on five per-unit measures, and every score comes with its top-3 reasons. We evaluate out of time: the model is fitted on 2022 billing and tested on 2024 billing against providers excluded by the HHS-OIG in 2025–2026.
 
 **Headline result:** TODO(E5): AUC = … [95% CI …], Recall@1% = … [CI …], compared with … for "rank by total payment". One sentence on whether the model beats the baselines.
 
@@ -47,7 +47,7 @@ We rank ~1.3M Medicare Part B providers by billing-fraud risk using only public 
 
 ## 4. Method
 
-**Features (M3, `src/features/build.py`).** Six per-unit measures per provider-year. Volume is deliberately left out so the score is not just "expensive = risky":
+**Features (M3, `src/features/build.py`).** Five per-unit measures per provider-year. Volume is deliberately left out so the score is not just "expensive = risky":
 
 | Feature | Definition |
 |---|---|
@@ -55,8 +55,9 @@ We rank ~1.3M Medicare Part B providers by billing-fraud risk using only public 
 | `stdzd_pymt_per_bene` | standardised Medicare payment per beneficiary (geography-adjusted) |
 | `stdzd_pymt_per_srvc` | standardised payment per service |
 | `markup` | submitted charges / Medicare allowed amount |
-| `drug_pymt_share` | share of payment for Part B drugs |
 | `risk_adj_pymt_per_bene` | standardised payment per beneficiary / average HCC risk score |
+
+M3 also computes the share of payment for Part B drugs, but the model leaves it out. 76% of providers bill no drugs, so peers show no spread in most specialties. Where there is spread, it is tiny, and this one feature would dominate the scores (D2 check on real CY2022 data).
 
 **Model (M4, `src/model/peer_z.py`).**
 - **Peer comparison:** each feature (log-scaled for ratios) is compared with the provider's **specialty peers** using a robust z-score, `(x − median) / (1.4826 · MAD)`, fitted on **CY2022 only**.
@@ -113,6 +114,7 @@ TODO(M5): 3–5 **de-identified** examples from the top 1% (specialty, state, sc
 ## 8. Next steps (beyond the MVP)
 
 - HCPCS-level features (E&M upcoding ratio, code concentration) from *by Provider & Service*.
+- Part B drug billing in a usable form: a "bills drugs" flag, or the drug share among drug-billing providers only.
 - More test windows (rolling years) for more positives and tighter CIs.
 - A pilot with investigators. Their verdicts would be the first real labels, and they enable the production metrics (confirmed rate, cost per confirmed case).
 
