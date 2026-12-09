@@ -1,7 +1,7 @@
 """M4 model: composite robust peer-group z-score (MVP, PLAN §7).
 
 For each feature, a provider is compared with peers of the same specialty
-(``Rndrng_Prvdr_Type``) using a robust z-score fitted on the **train year only**::
+(``Rndrng_Prvdr_Type``) using a robust z-score::
 
     z_f = (x_f - median_peers_f) / (1.4826 * MAD_peers_f)
 
@@ -20,6 +20,18 @@ is computed by M3 but left out of the model: on CY2022, 76% of providers bill no
 Part B drugs, so its MAD is 0 in 80 of 97 specialties and nationally, and where
 it isn't, the MAD is tiny and z hits the cap (Jakub's D2 check, PR #9).
 
+Which year the peer statistics come from (``--peer-year``, lead decision 9 Dec):
+
+* ``scored`` (default): peers from the **same year** that is scored. CMS price
+  changes between years (e.g. vaccines: the median payment per beneficiary of
+  centralised flu billers rose ~2.7x from 2022 to 2024) would otherwise push
+  whole specialties "above peers"; with 2022 peers they filled 42% of the top 1%.
+  This uses the test year's *features* only, never labels. It departs from the
+  original "fit on train only" rule (PLAN §7, E4 B2), as the B2 note on
+  same-year peer statistics allows.
+* ``train``: peers from the train year (the original design), kept as a
+  sensitivity check.
+
 Peer fallback, per feature: specialty (>= ``min_peers`` train providers with a
 value and a non-zero MAD) -> national entity type (``Rndrng_Prvdr_Ent_Cd``)
 -> everyone. Specialties that are new in the test year (e.g. 2024 LPCs and
@@ -29,7 +41,8 @@ coarsest level used for a row.
 CLI (after D2)::
 
     python -m src.model.peer_z --partb data/processed/partb.parquet \\
-        --train-year 2022 --test-year 2024 --out data/processed/scores_2024.parquet
+        --test-year 2024 --out data/processed/scores_2024.parquet          # same-year peers
+    python -m src.model.peer_z --peer-year train --out data/processed/scores_2024_trainpeers.parquet
 """
 
 from __future__ import annotations
@@ -172,10 +185,12 @@ class PeerZModel:
 
 
 def main(argv: list[str] | None = None) -> None:
-    ap = argparse.ArgumentParser(description="Fit the peer z-score on the train year and score the test year.")
+    ap = argparse.ArgumentParser(description="Score the test year against specialty peers (same-year by default).")
     ap.add_argument("--partb", type=Path, default=Path("data/processed/partb.parquet"))
     ap.add_argument("--train-year", type=int, default=2022)
     ap.add_argument("--test-year", type=int, default=2024)
+    ap.add_argument("--peer-year", choices=("scored", "train"), default="scored",
+                    help="year the peer medians/MADs come from (default: the scored year)")
     ap.add_argument("--out", type=Path, default=Path("data/processed/scores_2024.parquet"))
     args = ap.parse_args(argv)
 
@@ -185,12 +200,14 @@ def main(argv: list[str] | None = None) -> None:
     if train.empty or test.empty:
         raise SystemExit(f"no rows for train year {args.train_year} or test year {args.test_year}")
 
-    model = PeerZModel().fit(train)
+    peers = test if args.peer_year == "scored" else train
+    model = PeerZModel().fit(peers)
     scores = model.score(test).sort_values("score", ascending=False, kind="stable")
     args.out.parent.mkdir(parents=True, exist_ok=True)
     scores.to_parquet(args.out, index=False)
     model.stats_frame().to_csv(args.out.with_name(args.out.stem + "_fitted_stats.csv"), index=False)
-    print(f"scored {len(scores):,} providers (CY{args.test_year}) with stats from {len(train):,} (CY{args.train_year})")
+    peer_year = args.test_year if args.peer_year == "scored" else args.train_year
+    print(f"scored {len(scores):,} providers (CY{args.test_year}) against CY{peer_year} peers ({len(peers):,})")
     print(scores["peer_level"].value_counts().to_string())
 
 
