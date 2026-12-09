@@ -135,8 +135,19 @@ Neither analysis changed the frozen model or its selection rule.
 
 Realised recall is close to the targets: the shortfall at 50% and 80% is within the ±7-point noise of 51 positives. The ranking is useful for triage, but catching most excluded providers still means reviewing a large share of the population.
 
-### 6.4 What the top of the list looks like
-TODO(M5): the supervised model has no per-provider reasons yet. A gradient-boosted model needs SHAP values, and `shap` is not in `requirements.txt`. Options: add TreeSHAP for the supervised model, or show the peer z-score's additive reasons next to each top-ranked provider as a descriptive "how this provider differs from peers". Then add 3–5 **de-identified** examples (specialty, state, top reasons in words; **no names or NPIs**) and the most common reasons across the top 1%.
+### 6.4 What the top of the list looks like (`reports/top_list_reasons.md`)
+Each provider in the supervised model's top 1% gets its **three largest exact SHAP contributions** as reasons (TreeSHAP on the model's log-odds output; SHAP values plus the baseline add up to the model output). The provider-level list, `data/processed/top_list_2024.csv`, is the investigator deliverable. It stays out of the repository and this report, because it ties named providers to a fraud-risk ranking. Below are aggregates only.
+
+| Main reason | Share of top 1% (12,968 providers) |
+|---|---:|
+| Services per beneficiary (higher than typical) | 91.7% |
+| Submitted charges / Medicare allowed amount | 6.5% |
+| Standardised payment per beneficiary vs specialty peers | 1.8% |
+
+- **Most common reason pair:** high services per beneficiary + payment per beneficiary above specialty peers (68.9%).
+- **Example of one provider's reasons, in the list's format:** *"services per beneficiary = 15.3, higher than the median 2.87"*; *"standardised payment per beneficiary vs specialty peers = 2.17, higher than the median 0.00"*.
+- **Specialty mix of the top 1%:** internal medicine 19.1%, nurse practitioners 18.5%, chiropractic 10.0%, psychiatry 8.2%, family practice 7.7%.
+- **Caution:** when markup is the main reason, it is always a *lower*-than-typical markup. The model learned an association, not a sign of misconduct. Reasons tell an investigator **where to look**, not what was done wrong.
 
 ## 7. Limitations
 
@@ -167,6 +178,7 @@ python -m src.model.supervised                                                  
 python -m src.model.peer_z && python -m src.model.peer_z --peer-year train --out data/processed/scores_2024_trainpeers.parquet
 python -m src.eval.compare                                                             # E5 -> reports/evaluation.md
 python -m src.eval.posthoc                                                             # post-hoc -> reports/posthoc.md (~6 min)
+python -m src.model.explain                                                            # M5 reasons -> data/processed/top_list_2024.csv + reports/top_list_reasons.md
 pytest -q
 ```
 
