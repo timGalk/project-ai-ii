@@ -121,7 +121,21 @@ All numbers are from `reports/evaluation.md` (test: CY2024 → exclusions 2025-0
 
 TODO(E5): recall-vs-workload figure (by share of providers and by share of payments reviewed; `metrics.recall_curve`).
 
-### 6.3 What the top of the list looks like
+### 6.3 Post-hoc analyses (`reports/posthoc.md`, after E5)
+Neither analysis changed the frozen model or its selection rule.
+
+- **A different model class gives the same answer.** A class-weighted random forest scored a train CV AUC of 0.689 ± 0.055, so it would not have been chosen. Its post-hoc test AUC is 0.707 [0.633, 0.780], against 0.700 for the frozen model (ΔAUC +0.007 [−0.068, 0.081]). The limit is the data and labels, not the model type.
+- **How much review a recall target costs** (split conformal, calibrated on out-of-fold percentiles of the 85 train positives):
+
+| Target recall (guaranteed if 2022 and 2024 positives are exchangeable) | Share of providers to review | Realised test recall |
+|---|---|---|
+| 50% | 19.5% (~253k providers) | 43.1% |
+| 80% | 44.5% (~577k) | 76.5% |
+| 90% | 66.5% (~862k) | 90.2% |
+
+Realised recall is close to the targets: the shortfall at 50% and 80% is within the ±7-point noise of 51 positives. The ranking is useful for triage, but catching most excluded providers still means reviewing a large share of the population.
+
+### 6.4 What the top of the list looks like
 TODO(M5): the supervised model has no per-provider reasons yet. A gradient-boosted model needs SHAP values, and `shap` is not in `requirements.txt`. Options: add TreeSHAP for the supervised model, or show the peer z-score's additive reasons next to each top-ranked provider as a descriptive "how this provider differs from peers". Then add 3–5 **de-identified** examples (specialty, state, top reasons in words; **no names or NPIs**) and the most common reasons across the top 1%.
 
 ## 7. Limitations
@@ -136,6 +150,7 @@ TODO(M5): the supervised model has no per-provider reasons yet. A gradient-boost
 
 ## 8. Next steps (beyond the MVP)
 
+- **Conformal outlier p-values with FDR control** (Bates et al. 2023) for an unsupervised, error-controlled watch list, calibrated within one year.
 - **Multi-year trajectories:** change in billing from year *t−2* to *t*, designed on train only, given the wind-down effect.
 - **HCPCS-level features** (E&M upcoding ratio, code concentration) from *by Provider & Service*.
 - **Part B drug billing in a usable form:** a "bills drugs" flag, or the drug share among drug-billing providers.
@@ -151,6 +166,7 @@ python -m src.eval.labels                                                       
 python -m src.model.supervised                                                         # supervised model (~8 min)
 python -m src.model.peer_z && python -m src.model.peer_z --peer-year train --out data/processed/scores_2024_trainpeers.parquet
 python -m src.eval.compare                                                             # E5 -> reports/evaluation.md
+python -m src.eval.posthoc                                                             # post-hoc -> reports/posthoc.md (~6 min)
 pytest -q
 ```
 
