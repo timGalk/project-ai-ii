@@ -1,0 +1,25 @@
+{
+  "label_cutoff": "2026-10-20",
+  "splits": {
+    "train": {
+      "feature_year": 2022,
+      "label_start": "2023-01-01",
+      "label_end": "2024-12-31"
+    },
+    "test": {
+      "feature_year": 2024,
+      "label_start": "2025-01-01",
+      "label_end": "2026-10-20"
+    }
+  },
+  "label_sets": {
+    "primary": ["1128a1", "1128a3", "1128b1", "1128b7", "1128aa"],
+    "sensitivity": [
+      "1128a1", "1128a3", "1128b1", "1128b7", "1128aa",
+      "1128b2", "1128b3", "1128b5", "1128b6", "1128b8", "1128b15", "1128b16",
+      "1128a4", "brch sa", "brch cia"
+    ]
+  },
+  "K": [0.01, 0.05],
+  "hit_counts": [100, 500, 1000]
+}
