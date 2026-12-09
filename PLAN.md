@@ -4,6 +4,8 @@
 **Context:** AI2 lab · Lean Canvas v0.1 (22 Oct 2026)
 **Deadline: 10 Dec 2026**
 
+> Historical plan, locked 7 Dec. The final implementation adds supervised modeling and same-year peer normalization. See REPORT.md §4, README.md and NEXT.md for the integrated design and verification status.
+
 ---
 
 ## 1. Goal & scope
@@ -110,7 +112,7 @@ Proposed after research ([research/metrics.md](research/metrics.md)). We expect 
 | | Coverage | % of providers / payments with usable features (D4) |
 | | Temporal leakage | Checklist passes (E4) |
 
-Primary metrics and K are **fixed before we look at results**. Results are worded as "retrieves OIG-excluded providers", not "detects fraud". Absolute precision is only a lower bound.
+Primary metrics and K are **fixed before we look at results**. Results are worded as "retrieves OIG-excluded providers", not "detects fraud". Observed precision measures exclusion retrieval; it is not automatically a lower bound on fraud precision.
 
 ## 7. Decisions (locked in M1, 7 Dec 2026)
 

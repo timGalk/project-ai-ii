@@ -1,49 +1,66 @@
-# Next steps to 10 Dec
+# Integration status — 9 Dec 2026
 
-Status on 7 Dec: research R1–R6 is merged, E1 metrics + E3 baseline code are on `main`, and the M1 decisions are locked in [PLAN.md §7](PLAN.md). Nothing below needs new research. Each step names the file it produces, so the next person knows what to expect.
+The working tree now contains the data, labels, leakage audit, supervised model,
+peer variants, evaluation, SHAP, figure and runner modules previously separated
+across branches. PLAN.md preserves the original 7 Dec design; REPORT.md and
+README.md describe the final supervised/transductive design.
 
-**Setup (everyone):** `pip install -r requirements.txt && pytest -q`. Run everything from the repo root.
+## Completed implementation
 
-**Critical path:** D1 → D2 → D3 → E2 → M4 → E5. If D3 isn't done by the end of 8 Dec, say so right away.
+- `run.py` covers the primary pipeline; `--include-posthoc` adds the optional
+  RF/workload analysis. Every evaluated score variant has a preceding step.
+- `requirements.txt` includes both SHAP and matplotlib.
+- E4 checks actual training-input isolation and frozen config values. Evaluation
+  blocks failed, missing and stale audits using input/code fingerprints.
+- The explanation list uses E2 test eligibility, not all billing providers.
+- The OOF workload analysis is explicitly exploratory. Unsupported conformal
+  guarantees, model-family conclusions and fraud-precision claims were removed.
 
----
+## Verified in this checkout
 
-## Jakub: data (D1 → D4, then D5)
+- 212 tests passed, 2 skipped, including all real SHAP tests.
+- The final post-hoc update also passes its 8 targeted tests; comparisons now use saved primary predictions rather than an unchecked refit.
+- Ruff and `git diff --check` pass.
+- E4 passes on the real processed inputs, including final-protocol B2/B3 checks.
+- E5 reran from saved scores with 10,000 paired bootstrap draws; its generated
+  report exactly matches the original frozen experiment report.
+- The recall figure was regenerated. TreeSHAP was rerun for all 12,968 eligible
+  top-1% providers; the ranked providers and top-three reason labels are unchanged.
+- A dry run resolves all 13 steps, including the optional post-hoc analysis.
 
-| Task | Output | Contents | Done when |
-|---|---|---|---|
-| **D1** download | `src/data/download.py` → `data/raw/` | Part B *by Provider* CSVs for CY2022 + CY2024 (~0.95 GB, bulk CSV, not the API). LEIE `UPDATED.csv` (or Nazarii's 2026-10-20 copy). Reinstatement supplements `2501rein.csv`–`2610rein.csv` | `data/raw/manifest.json` has the url, sha256, size and fetch time for each file, plus LEIE `max(EXCLDATE)` |
-| **D2** clean | `data/processed/partb.parquet` | One row per `(npi, year)`. The 33 *by Provider* columns from `research/data.md`. `npi` as string, text `.strip().upper()`, numerics as float, `drug_suppressed` flag (never impute `*`/`#` as 0) | `(npi, year)` unique, `Tot_Benes >= 11`, 0 nulls in `Tot_*` |
-| **D3** match | `data/processed/labels_raw.parquet` | **All** LEIE exclusion events with a valid NPI (snapshot + reinstatements). Columns: `npi, excl_date, rein_date, excl_type` (normalised: strip, collapse spaces, lowercase), `match_method="npi"`, `source_file`. Don't dedupe here (E2 does it per window) | Match counts by exclusion year written down |
-| **D4** gate | `reports/data_quality.md` | Hand-check 50 random NPI matches against CMS name/state. Coverage: % of providers and % of payments with all features | Match precision ≥ 95% |
-| **D5** one command | `run.py` (or `Makefile`) | download → clean → match → labels → features → score → evaluate | Works from a clean clone |
+## SHAP finalized
 
-**Not doing:** NPPES, *by Provider & Service*, name-based matching.
+- The real-data HGB refit reproduces all saved CY2024 scores exactly (maximum gap 0.0).
+- TreeSHAP was run for 12,968 of 1,296,723 eligible providers.
+- Mode: tree-path-dependent, raw model log-odds. Maximum additivity error is
+  1.78e-15; the serialized contributions were independently checked.
+- Provider order and all top-three feature labels match the previous list.
+- `data/processed/top_list_2024.csv` has regenerated reason text;
+  `data/processed/top_list_2024_shap.parquet` retains full-precision contributions,
+  baseline and model output. Both provider-level files are git-ignored.
+- `reports/shap_validation.json` records numerical checks and package versions;
+  `reports/top_list_reasons.md` contains regenerated aggregates only.
+- Missing feature descriptions, non-finite attribution checks and custom review-share
+  labels have regression coverage. Real TreeSHAP tests all pass.
 
-## Nazarii: evaluation (E1 → E5)
+## Verification limits
 
-| Task | Output | Contents | Can start |
-|---|---|---|---|
-| **E1** update | `src/eval/metrics.py` + tests | Add `roc_auc` (rank-based, average ranks for ties), `positive_percentiles`, `recall_curve` (by share of providers and by share of payments), `paired_bootstrap(scores_a, scores_b, labels, n=10_000, seed=0)` (resample positives and unlabelled separately), and `wilcoxon_paired` on the positives' percentile ranks. Set `DEFAULT_KS = (0.01, 0.05)` and report 100/500/1000 as hit counts only | **Now** |
-| **E2** labels | `src/eval/labels.py` + `eval_config.json` | `build_split(partb, labels_raw, feature_year, label_start, label_end, codes) -> npi, feature_year, y`. Drop NPIs excluded before `label_start`, cap at 2026-10-20, use the primary codes from PLAN §7, and also build the sensitivity set. Freeze years, codes, cutoff and K in `eval_config.json` | After D3 |
-| **E3** baselines | `reports/baselines.md` | Random (5 seeds), total payment, peer z-score, scored on the test split with E1 | After E2 |
-| **E4** gate | `reports/leakage.md` | Run `reports/leakage_checklist.md`. **No test numbers are shared until it passes** | After E2 |
-| **E5** final eval | `reports/evaluation.md` | Model vs. 3 baselines: AUC + Recall@1% with 95% CIs, paired differences, secondary metrics, the same on the sensitivity label set, the small-practice share of the top 1% and Spearman correlation with payment (R6) | After M4 |
+- The private D4 worksheet is absent. Its original 50/50 report is retained, not
+  represented as a new manual review. Supply a reviewer-completed worksheet to
+  rerun `python -m src.data.quality report`.
+- The current working tree has not been pushed or merged. Live remote status was
+  unavailable during review; integrated changes came from the local Git objects.
 
-## Timur: model + write-up (M3 → M6)
+## Reproduce verification
 
-| Task | Output | Contents |
-|---|---|---|
-| **M3** features | `src/features/build.py` | Per `(npi, year)`, per-unit only (no volume): `srvcs_per_bene`, `stdzd_pymt_per_bene`, `stdzd_pymt_per_srvc`, `markup = Tot_Sbmtd_Chrg / Tot_Mdcr_Alowd_Amt`, `drug_pymt_share`, `risk_adj_pymt_per_bene = stdzd_pymt_per_bene / Bene_Avg_Risk_Scre` |
-| **M4** model | `src/model/peer_z.py` → `data/processed/scores_2024.parquet` | `fit(train)` computes median/MAD per `Rndrng_Prvdr_Type` on CY2022 (n ≥ 30, else `Ent_Cd` national fallback). `score(test)` = `mean(clip(z, 0))`. Save `npi, score` + each feature's contribution. Isolation Forest as a sanity check |
-| **M5** reasons | columns in the ranked list | The score is additive, so each feature's contribution is its SHAP value. Top 3 reasons = the 3 features with the largest `clip(z, 0)` |
-| **M6** write-up | `REPORT.md` | Problem, approach, results, limitations. Wording: "retrieves OIG-excluded providers", not "detects fraud" |
+```bash
+python -m pip install -r requirements.txt
+python -m pytest -q
+python -m src.eval.leakage
+python run.py --from explain
+# To reproduce training and every primary output from the recorded raw files:
+python run.py
+```
 
-M3/M4 can be written and tested on a small synthetic DataFrame before D2 lands.
-
----
-
-## Rules for the last 3 days
-- Every reported number comes from `src/eval/`, not a notebook.
-- No tuning on the test split. If the model doesn't beat "rank by total payment", report that honestly, with CIs.
-- Push small PRs often. Timur reviews and merges.
+Do not select a different primary model after inspecting test results. Preserve
+source manifests if exact numerical reproduction is needed.
