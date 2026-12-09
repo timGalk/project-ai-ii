@@ -17,6 +17,7 @@ import pandas as pd
 
 from src.eval.labels import build_split
 from src.features.build import CONTEXT_COLS, FEATURES, build_features
+from src.model.peer_z import MODEL_FEATURES
 
 
 def _npi_luhn(npi: str) -> bool:
@@ -182,17 +183,18 @@ def audit(root: Path, train_positive_policy: str | None) -> tuple[dict, str]:
         r"leie|excl|rein|waiver|sanction|oig|upin|general|next|future|later|n_years|last_year_billed|dropout|growth_fwd",
         re.IGNORECASE,
     )
-    bad_features = [name for name in FEATURES if forbidden.search(name)]
+    bad_features = [name for name in MODEL_FEATURES if forbidden.search(name)]
     same_year = features["year"].isin(set(partb["year"]))
     features_only = (
         len(FEATURES) == 6
-        and not (set(FEATURES) & set(CONTEXT_COLS))
+        and len(MODEL_FEATURES) == 5
+        and not (set(MODEL_FEATURES) & set(CONTEXT_COLS))
         and not bad_features
     )
     record(
         "A3/B1 feature provenance",
         bool(same_year.all() and features_only),
-        f"M3 creates {len(FEATURES)} per-unit features directly from each provider's same-year CMS row; volume totals are context only; no LEIE/NPPES/future feature names.",
+        f"M3 creates {len(FEATURES)} per-unit candidates from each provider's same-year CMS row; M4 scores {len(MODEL_FEATURES)} after dropping drug_pymt_share. Volume totals are context only; no LEIE/NPPES/future feature names enter the model.",
     )
     record(
         "A5 NPPES snapshot",
@@ -277,9 +279,12 @@ def main() -> None:
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument(
         "--train-positive-policy",
-        choices=("exclude", "include"),
+        choices=("exclude", "include", "not_applicable"),
         default=None,
-        help="Team decision: remove train positives from test, or retain them as future-event predictions.",
+        help=(
+            "Team decision: exclude train positives from test, include them as future-event "
+            "predictions, or use not_applicable when no train positives are eligible in test."
+        ),
     )
     args = parser.parse_args()
     result, report = audit(args.root, args.train_positive_policy)

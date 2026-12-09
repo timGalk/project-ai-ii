@@ -19,8 +19,10 @@ from src.eval.baselines import (
     rank_unscored_last,
     total_payment_baseline,
 )
-from src.eval.metrics import summarize_at_k
+from src.eval.metrics import paired_bootstrap, summarize_at_k
 from src.features.build import NPI_COL, SPECIALTY_COL, build_features
+
+BOOTSTRAP_REPLICATES = 10_000
 
 
 def _markdown_table(frame: pd.DataFrame) -> str:
@@ -121,12 +123,15 @@ def run(root: Path, train_positive_policy: str) -> str:
     )
     ks = [*cfg["hit_counts"], *cfg["K"]]
     rows = []
+    headline_rows = []
     for label_set, y in labels.items():
         for name, raw_scores in scored.items():
             scores = rank_unscored_last(raw_scores.reindex(npi))
+            score_values = scores.to_numpy()
+            label_values = y.to_numpy()
             summary = summarize_at_k(
-                scores.to_numpy(),
-                y.to_numpy(),
+                score_values,
+                label_values,
                 ks,
                 ids=npi.to_numpy(),
                 ties="pessimistic",
@@ -134,7 +139,33 @@ def run(root: Path, train_positive_policy: str) -> str:
             summary.insert(0, "baseline", name)
             summary.insert(0, "label_set", label_set)
             rows.append(summary)
+            interval = paired_bootstrap(
+                score_values,
+                score_values,
+                label_values,
+                n=BOOTSTRAP_REPLICATES,
+                seed=0,
+                ids=npi.to_numpy(),
+                ties="pessimistic",
+            ).query('comparison == "a"').set_index("metric")
+            headline_rows.append(
+                {
+                    "label_set": label_set,
+                    "baseline": name,
+                    "roc_auc": f"{interval.loc['roc_auc', 'estimate']:.3f}",
+                    "roc_auc_95%_CI": (
+                        f"[{interval.loc['roc_auc', 'ci_low']:.3f}, "
+                        f"{interval.loc['roc_auc', 'ci_high']:.3f}]"
+                    ),
+                    "recall_at_1%": f"{interval.loc['recall_at_1pct', 'estimate']:.3f}",
+                    "recall_at_1%_95%_CI": (
+                        f"[{interval.loc['recall_at_1pct', 'ci_low']:.3f}, "
+                        f"{interval.loc['recall_at_1pct', 'ci_high']:.3f}]"
+                    ),
+                }
+            )
     table = pd.concat(rows, ignore_index=True)
+    headline = pd.DataFrame(headline_rows)
     policy_text = {
         "exclude": "exclude train-positive NPIs from test",
         "include": "retain train-positive NPIs as future-event predictions",
@@ -150,6 +181,16 @@ def run(root: Path, train_positive_policy: str) -> str:
         "Peer z-score statistics are computed within the unlabeled 2024 test cohort. It uses no test labels; interpret it as a transductive unsupervised baseline.",
         "Unscored peer-z rows are retained and ranked last. Ties use the pessimistic rule with ascending NPI identifiers.",
         "",
+        "## AUC and Recall@1% (95% stratified bootstrap CIs)",
+        "",
+        f"Intervals use {BOOTSTRAP_REPLICATES:,} stratified bootstrap replicates, resampling positives and unlabelled providers separately; model scores are held fixed.",
+        "",
+        _markdown_table(headline),
+        "",
+        "A high lift from one hit is unstable. In particular, the primary total-payment result at K=1000 has one hit among 51 positives; do not cite its lift on its own.",
+        "",
+        "## Hit-count and ranking metrics",
+        "",
         _markdown_table(table),
         "",
     ]
@@ -163,6 +204,7 @@ def main() -> None:
         "--train-positive-policy",
         choices=("exclude", "include", "not_applicable"),
         required=True,
+        help="Must match the policy recorded by the passing E4 audit; use not_applicable when no train positives are eligible in test.",
     )
     parser.add_argument("--out", type=Path, default=Path("reports/baselines.md"))
     args = parser.parse_args()

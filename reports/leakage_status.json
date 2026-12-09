@@ -92,7 +92,7 @@
     {
       "check": "A3/B1 feature provenance",
       "status": "PASS",
-      "evidence": "M3 creates 6 per-unit features directly from each provider's same-year CMS row; volume totals are context only; no LEIE/NPPES/future feature names."
+      "evidence": "M3 creates 6 per-unit candidates from each provider's same-year CMS row; M4 scores 5 after dropping drug_pymt_share. Volume totals are context only; no LEIE/NPPES/future feature names enter the model."
     },
     {
       "check": "A5 NPPES snapshot",

@@ -7,6 +7,31 @@ Train-positive policy: **no train-positive NPIs are eligible in test**.
 Peer z-score statistics are computed within the unlabeled 2024 test cohort. It uses no test labels; interpret it as a transductive unsupervised baseline.
 Unscored peer-z rows are retained and ranked last. Ties use the pessimistic rule with ascending NPI identifiers.
 
+## AUC and Recall@1% (95% stratified bootstrap CIs)
+
+Intervals use 10,000 stratified bootstrap replicates, resampling positives and unlabelled providers separately; model scores are held fixed.
+
+| label_set   | baseline                    | roc_auc | roc_auc_95%_CI | recall_at_1% | recall_at_1%_95%_CI |
+| ----------- | --------------------------- | ------- | -------------- | ------------ | ------------------- |
+| primary     | random_seed0                | 0.552   | [0.473, 0.631] | 0.000        | [0.000, 0.000]      |
+| primary     | random_seed1                | 0.479   | [0.408, 0.552] | 0.000        | [0.000, 0.000]      |
+| primary     | random_seed2                | 0.476   | [0.399, 0.553] | 0.000        | [0.000, 0.000]      |
+| primary     | random_seed3                | 0.470   | [0.391, 0.552] | 0.020        | [0.000, 0.059]      |
+| primary     | random_seed4                | 0.507   | [0.433, 0.578] | 0.020        | [0.000, 0.059]      |
+| primary     | total_payment               | 0.537   | [0.451, 0.625] | 0.020        | [0.000, 0.059]      |
+| primary     | peer_z_payment_by_specialty | 0.541   | [0.447, 0.634] | 0.020        | [0.000, 0.059]      |
+| sensitivity | random_seed0                | 0.551   | [0.477, 0.623] | 0.000        | [0.000, 0.000]      |
+| sensitivity | random_seed1                | 0.517   | [0.450, 0.584] | 0.000        | [0.000, 0.000]      |
+| sensitivity | random_seed2                | 0.481   | [0.413, 0.551] | 0.000        | [0.000, 0.000]      |
+| sensitivity | random_seed3                | 0.463   | [0.389, 0.537] | 0.017        | [0.000, 0.050]      |
+| sensitivity | random_seed4                | 0.488   | [0.423, 0.554] | 0.017        | [0.000, 0.050]      |
+| sensitivity | total_payment               | 0.522   | [0.442, 0.601] | 0.017        | [0.000, 0.050]      |
+| sensitivity | peer_z_payment_by_specialty | 0.520   | [0.436, 0.604] | 0.017        | [0.000, 0.050]      |
+
+A high lift from one hit is unstable. In particular, the primary total-payment result at K=1000 has one hit among 51 positives; do not cite its lift on its own.
+
+## Hit-count and ranking metrics
+
 | label_set   | baseline                    | k_label | k_requested | k_used | n       | n_positives | base_rate              | tp | precision              | recall               | lift                | k_covers_all |
 | ----------- | --------------------------- | ------- | ----------- | ------ | ------- | ----------- | ---------------------- | -- | ---------------------- | -------------------- | ------------------- | ------------ |
 | primary     | random_seed0                | 100     | 100.0       | 100    | 1296723 | 51          | 3.9329910859913796e-05 | 0  | 0.0                    | 0.0                  | 0.0                 | False        |
