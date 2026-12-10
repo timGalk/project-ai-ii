@@ -1,0 +1,17 @@
+# Dashboard settings (streamlit run dashboard/app.py, from the repository root).
+[server]
+address = "localhost"   # local only; change deliberately when deploying
+headless = true
+
+[browser]
+gatherUsageStats = false
+
+[client]
+toolbarMode = "minimal"  # hide developer menu and Deploy button
+
+[theme]
+base = "light"
+primaryColor = "#2a78d6"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f6f6f4"
+textColor = "#1f1f1d"
