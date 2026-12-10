@@ -1,0 +1,18 @@
+{
+  "model": "hgb_depth3",
+  "feature_perturbation": "tree_path_dependent",
+  "model_output": "raw",
+  "train_year": 2022,
+  "test_year": 2024,
+  "cohort_size": 1296723,
+  "explained_rows": 12968,
+  "top_share": 0.01,
+  "max_saved_score_gap": 0.0,
+  "max_additivity_error": 1.7763568394002505e-15,
+  "versions": {
+    "shap": "0.54.1",
+    "scikit-learn": "1.9.1",
+    "numpy": "2.5.5",
+    "pandas": "3.1.2"
+  }
+}

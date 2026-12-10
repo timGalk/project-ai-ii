@@ -20,6 +20,7 @@ from src.eval.baselines import (
     total_payment_baseline,
 )
 from src.eval.metrics import paired_bootstrap, summarize_at_k
+from src.eval.leakage import require_passed_audit
 from src.features.build import NPI_COL, SPECIALTY_COL, build_features
 
 BOOTSTRAP_REPLICATES = 10_000
@@ -49,16 +50,7 @@ def _markdown_table(frame: pd.DataFrame) -> str:
 
 
 def run(root: Path, train_positive_policy: str) -> str:
-    status_path = root / "reports/leakage_status.json"
-    if not status_path.exists():
-        raise SystemExit(
-            "E4 has not been run; first run python -m src.eval.leakage --train-positive-policy ..."
-        )
-    status = json.loads(status_path.read_text())
-    if status.get("status") != "PASS":
-        raise SystemExit(
-            f"E4 status is {status.get('status')}; baseline scoring is blocked until E4 passes"
-        )
+    status = require_passed_audit(root / "data/processed")
     if status.get("train_positive_policy") != train_positive_policy:
         raise SystemExit(
             "the train-positive policy differs from the policy recorded by the passing E4 audit"

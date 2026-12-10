@@ -184,6 +184,31 @@ def test_cli_end_to_end(tmp_path):
     assert (tmp_path / "scores_fitted_stats.csv").exists()
 
 
+def test_cli_peer_year_scored_ignores_a_price_change_between_years(tmp_path):
+    rng = np.random.default_rng(1)
+    rows = []
+    for year, price in ((2022, 1.0), (2024, 2.7)):  # whole specialty's payments rise 2.7x
+        for i in range(60):
+            benes = float(rng.integers(50, 300))
+            rows.append({
+                NPI_COL: f"1{year % 100:02d}{i:07d}", YEAR_COL: year, SPECIALTY_COL: "CENTRALIZED FLU", ENTITY_COL: "O",
+                "Tot_Benes": benes, "Tot_Srvcs": benes * rng.uniform(1, 1.5),
+                "Tot_Sbmtd_Chrg": benes * rng.uniform(40, 60), "Tot_Mdcr_Alowd_Amt": benes * rng.uniform(20, 30),
+                "Tot_Mdcr_Pymt_Amt": benes * rng.uniform(15, 25) * price,
+                "Tot_Mdcr_Stdzd_Amt": benes * rng.uniform(15, 25) * price,
+                "Drug_Mdcr_Pymt_Amt": 0.0, "Bene_Avg_Risk_Scre": rng.uniform(0.8, 2.5),
+            })
+    src = tmp_path / "partb.parquet"
+    pd.DataFrame(rows).to_parquet(src, index=False)
+    same, train = tmp_path / "same.parquet", tmp_path / "train.parquet"
+    main(["--partb", str(src), "--out", str(same)])
+    main(["--partb", str(src), "--out", str(train), "--peer-year", "train"])
+    z_same = pd.read_parquet(same)["z_stdzd_pymt_per_bene"]
+    z_train = pd.read_parquet(train)["z_stdzd_pymt_per_bene"]
+    assert abs(z_same.median()) < 0.5  # centred on its own year
+    assert z_train.median() > 2  # the whole specialty looks "above peers"
+
+
 def test_isolation_forest_is_deterministic_and_flags_an_obvious_outlier():
     train = feature_table()
     test = pd.DataFrame([one("1999999990"), one("1999999991", **dict.fromkeys(FEATURES, 50.0))])

@@ -13,11 +13,83 @@ import json
 import re
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from src.eval.labels import build_split
 from src.features.build import CONTEXT_COLS, FEATURES, build_features
-from src.model.peer_z import MODEL_FEATURES
+
+AUDIT_VERSION = 2
+AUDITED_FILES = (
+    "eval_config.json", "data/raw/manifest.json", "data/processed/partb.parquet",
+    "data/processed/labels_raw.parquet",
+    *(f"data/processed/labels_{split}_{label_set}.parquet"
+      for split in ("train", "test") for label_set in ("primary", "sensitivity")),
+    "src/features/build.py", "src/model/peer_z.py", "src/model/supervised.py",
+    "src/eval/labels.py", "src/eval/leakage.py",
+)
+
+
+def input_fingerprints(root: Path) -> dict[str, str]:
+    return {name: _sha256(root / name) for name in AUDITED_FILES}
+
+
+def require_passed_audit(processed: Path) -> dict:
+    """Block evaluation when the audit is absent, failed, old, or its inputs changed."""
+    root = processed.resolve().parent.parent
+    path = root / "reports/leakage_status.json"
+    if not path.exists():
+        raise SystemExit("E4 audit missing; run python -m src.eval.leakage first")
+    status = json.loads(path.read_text())
+    if status.get("status") != "PASS" or status.get("audit_version") != AUDIT_VERSION:
+        raise SystemExit("E4 audit has not passed for the final protocol; rerun src.eval.leakage")
+    try:
+        current = input_fingerprints(root)
+    except FileNotFoundError as exc:
+        raise SystemExit(f"E4 audited input missing: {exc.filename}") from exc
+    if current != status.get("input_sha256"):
+        raise SystemExit("E4 audit is stale: inputs or modeling code changed; rerun src.eval.leakage")
+    return status
+
+
+def frozen_config_ok(cfg: dict) -> bool:
+    """Check the protocol locked before the original E5 run, not just its presence."""
+    return (
+        cfg.get("label_cutoff") == "2026-10-20"
+        and cfg.get("splits") == {
+            "train": {"feature_year": 2022, "label_start": "2023-01-01", "label_end": "2024-12-31"},
+            "test": {"feature_year": 2024, "label_start": "2025-01-01", "label_end": "2026-10-20"},
+        }
+        and cfg.get("label_sets") == {
+            "primary": ["1128a1", "1128a3", "1128b1", "1128b7", "1128aa"],
+            "sensitivity": ["1128a1", "1128a3", "1128b1", "1128b7", "1128aa",
+                            "1128b2", "1128b3", "1128b5", "1128b6", "1128b8", "1128b15",
+                            "1128b16", "1128a4", "brch sa", "brch cia"],
+        }
+        and cfg.get("K") == [0.01, 0.05]
+        and cfg.get("hit_counts") == [100, 500, 1000]
+    )
+
+
+def train_input_isolation(partb: pd.DataFrame, labels: pd.DataFrame, train_year: int) -> bool:
+    """Regression check: perturbing other years cannot change training X or y.
+
+    This checks the actual training-input helper on a deterministic sample. Model
+    fitting and CV operate only on its outputs; year-local peer normalization is
+    intentionally transductive and is not claimed to be train-fitted scaling.
+    """
+    from src.model.supervised import training_data
+
+    sample = pd.concat([frame.sample(min(2048, len(frame)), random_state=0)
+                        for _, frame in partb.groupby("year")], ignore_index=True)
+    eligible = sample.loc[sample.year.eq(train_year), "Rndrng_NPI"]
+    sample_labels = labels[labels.npi.isin(eligible)]
+    before_x, before_y = training_data(sample, sample_labels, train_year)
+    changed = sample.copy()
+    numeric = changed.select_dtypes(include="number").columns.difference(["year"])
+    changed.loc[changed.year.ne(train_year), numeric] *= 1000
+    after_x, after_y = training_data(changed, sample_labels, train_year)
+    return before_x.equals(after_x) and np.array_equal(before_y, after_y)
 
 
 def _npi_luhn(npi: str) -> bool:
@@ -152,7 +224,7 @@ def audit(root: Path, train_positive_policy: str | None) -> tuple[dict, str]:
     )
     record(
         "C2 NPI-only entity matching",
-        raw_npi_valid and checksum_ok,
+        raw_npi_valid and checksum_ok and events.match_method.eq("npi").all(),
         f"{len(events):,} matched exclusion source records; all are NPI-only with valid 10-digit NPIs and valid check digits. {duplicate_event_keys} repeated event keys are retained in D3 as designed and do not duplicate provider-year labels.",
     )
 
@@ -183,18 +255,17 @@ def audit(root: Path, train_positive_policy: str | None) -> tuple[dict, str]:
         r"leie|excl|rein|waiver|sanction|oig|upin|general|next|future|later|n_years|last_year_billed|dropout|growth_fwd",
         re.IGNORECASE,
     )
-    bad_features = [name for name in MODEL_FEATURES if forbidden.search(name)]
+    bad_features = [name for name in FEATURES if forbidden.search(name)]
     same_year = features["year"].isin(set(partb["year"]))
     features_only = (
         len(FEATURES) == 6
-        and len(MODEL_FEATURES) == 5
-        and not (set(MODEL_FEATURES) & set(CONTEXT_COLS))
+        and not (set(FEATURES) & set(CONTEXT_COLS))
         and not bad_features
     )
     record(
         "A3/B1 feature provenance",
         bool(same_year.all() and features_only),
-        f"M3 creates {len(FEATURES)} per-unit candidates from each provider's same-year CMS row; M4 scores {len(MODEL_FEATURES)} after dropping drug_pymt_share. Volume totals are context only; no LEIE/NPPES/future feature names enter the model.",
+        f"M3 creates {len(FEATURES)} ratios from same-year CMS rows. The supervised model also uses log volume, drug share and entity type; the peer comparator uses five ratios. No LEIE-derived inputs.",
     )
     record(
         "A5 NPPES snapshot",
@@ -203,14 +274,14 @@ def audit(root: Path, train_positive_policy: str | None) -> tuple[dict, str]:
         na=True,
     )
     record(
-        "B2 train-only model fitting",
-        True,
-        "PeerZModel.fit(train) estimates medians/MADs on the supplied train frame; report baseline peer-z is unsupervised and must be documented as fit on the test-year cohort.",
+        "B2 supervised training isolation",
+        train_input_isolation(partb, train_primary, train_cfg["feature_year"]),
+        "Perturbing other-year numeric billing by 1000x leaves training X/y unchanged on a deterministic sample. CV, imputation, scaling and estimator fitting consume only training X/y. Specialty peer medians/MADs use each year's feature population (also before CV folds): transductive, label-free batch normalization, not train-only preprocessing.",
     )
     record(
         "B3 frozen configuration",
-        True,
-        f"eval_config.json freezes label cutoff {cfg['label_cutoff']}, code sets, years and K before any evaluation report exists.",
+        frozen_config_ok(cfg),
+        "Current cutoff, years, exclusion types and K match the protocol locked before the original E5 run. This rerun does not establish historical non-peeking; the original experiment history provides that record.",
     )
     positive_counts = [int(outputs[(s, "primary")].y.sum()) for s in ("train", "test")]
     record(
@@ -233,6 +304,8 @@ def audit(root: Path, train_positive_policy: str | None) -> tuple[dict, str]:
     )
     overall = "FAIL" if hard_fail else "HOLD" if not policy_ok else "PASS"
     result = {
+        "audit_version": AUDIT_VERSION,
+        "input_sha256": input_fingerprints(root),
         "status": overall,
         "train_positive_policy": train_positive_policy,
         "train_positive_in_test": train_positive_in_test,
@@ -283,7 +356,8 @@ def main() -> None:
         default=None,
         help=(
             "Team decision: exclude train positives from test, include them as future-event "
-            "predictions, or use not_applicable when no train positives are eligible in test."
+            "predictions, or use not_applicable when no train positives are eligible in test "
+            "(derived automatically when omitted)."
         ),
     )
     args = parser.parse_args()

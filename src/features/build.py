@@ -6,10 +6,9 @@ one column per feature in :data:`FEATURES`.
 
 Design rules (PLAN §7, research/evaluation_methods.md):
 
-* **Per-unit only, no volume.** Raw totals (payments, services, beneficiaries)
-  are left out of the features, so the score is not "expensive = risky". The
-  totals are passed through as context columns for the baselines and for
-  evaluation (recall by payment share, small-practice share).
+* **Per-unit ratios plus context.** The peer z-score uses five ratios and no
+  volume. Totals are passed through for baselines, evaluation, and the
+  supervised model, which explicitly includes log volume as additional inputs.
 * **No imputation.** A ratio with a missing, zero or negative denominator is
   NaN. Suppressed drug/medical splits (``*`` / ``#``) come through as blanks in
   CMS and stay NaN; they are never read as 0.
@@ -30,7 +29,7 @@ ENTITY_COL = "Rndrng_Prvdr_Ent_Cd"
 #: Identity / peer-group columns copied to the output unchanged.
 ID_COLS = (NPI_COL, YEAR_COL, SPECIALTY_COL, ENTITY_COL)
 
-#: Totals copied to the output as context (never used as model features).
+#: Totals copied as context; the supervised model also uses their log transforms.
 CONTEXT_COLS = ("Tot_Benes", "Tot_Srvcs", "Tot_Mdcr_Pymt_Amt")
 
 FEATURES = (

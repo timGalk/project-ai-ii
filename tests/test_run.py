@@ -23,9 +23,28 @@ STEPS = tuple(run.Step(n, m) for n, m in (("a", "json"), ("b", "csv"), ("c", "ma
 
 def test_pipeline_order_and_gates():
     names = [s.name for s in run.STEPS]
-    assert names == ["download", "clean", "match", "labels", "leakage", "score", "baselines"]
     # Evaluation rules: labels before the leakage audit, audit before any test-set scoring.
-    assert names.index("labels") < names.index("leakage") < names.index("score") < names.index("baselines")
+    for scorer in ("supervised", "score", "score-train-peers"):
+        assert names.index("labels") < names.index("leakage") < names.index(scorer) < names.index("evaluate")
+    assert names.index("evaluate") < names.index("explain") < names.index("figures")
+    assert "posthoc" not in names
+
+
+def test_posthoc_is_explicit_and_resume_includes_it(monkeypatch):
+    seen = []
+    monkeypatch.setattr(run, "run", lambda steps, dry_run: seen.extend(s.name for s in steps) or 0)
+    assert run.main(["--include-posthoc"]) == 0
+    assert seen[-1] == "posthoc" and "evaluate" in seen
+    seen.clear()
+    assert run.main(["--only", "posthoc"]) == 0
+    assert seen == ["posthoc"]
+
+
+def test_every_reported_score_variant_has_a_pipeline_step():
+    steps = {s.name: s for s in run.STEPS}
+    assert steps["supervised"].module == "src.model.supervised"
+    assert "data/processed/scores_2024_trainpeers.parquet" in steps["score-train-peers"].args
+    assert steps["evaluate"].module == "src.eval.compare"
 
 
 def test_select():
@@ -63,9 +82,20 @@ def test_missing_module_blocks_before_anything_runs(capsys):
     assert r.calls == []
     assert "src.eval.not_written_yet" in capsys.readouterr().err
 
+    assert run.run([run.Step("missing", "nonexistent_parent.child")], runner=r) == 2
+
 
 def test_command_uses_current_interpreter():
     assert run.Step("x", "src.data.clean", ("--flag",)).command() == [sys.executable, "-m", "src.data.clean", "--flag"]
+
+
+def test_missing_shap_blocks_pipeline_before_training(monkeypatch, capsys):
+    find_spec = run.importlib.util.find_spec
+    monkeypatch.setattr(run.importlib.util, "find_spec", lambda name: None if name == "shap" else find_spec(name))
+    runner = FakeRunner()
+    assert run.run(list(run.STEPS), runner=runner) == 2
+    assert runner.calls == []
+    assert "Missing dependencies: shap" in capsys.readouterr().err
 
 
 def test_cli_list_and_only_conflict(capsys):

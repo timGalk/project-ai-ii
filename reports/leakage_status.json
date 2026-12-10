@@ -1,4 +1,20 @@
 {
+  "audit_version": 2,
+  "input_sha256": {
+    "eval_config.json": "fa9d27720896d858f69134443a4d4d912c5112d9822e668a48b325d1d1454431",
+    "data/raw/manifest.json": "41c3a0f518dfe235b95b82c11bb691d82fec0339595f646aa8fd54fbd11216d7",
+    "data/processed/partb.parquet": "096c6ad24c6f12aa8d450c5d13ae03106a8335f435a143541a89463a542fbc69",
+    "data/processed/labels_raw.parquet": "345d54c4b13d9653ab4b61eb40c2307ed7733baa1e8d60cfcbf3ea2fe2c767b7",
+    "data/processed/labels_train_primary.parquet": "1ba21608fc442ef28cd725d90b9d9cf6eac3c6b6aec4c78fcd360514b4cddf52",
+    "data/processed/labels_train_sensitivity.parquet": "72588408de3466f27c5c297cd44fc4fd5a277500017a25235fe6da5e161dcf70",
+    "data/processed/labels_test_primary.parquet": "e54d64b2384aa7a0d109c88a1634b590909152e146fc55adb0f8b4f1e6925781",
+    "data/processed/labels_test_sensitivity.parquet": "8bd73b4dc4f4328e8dbbf87ab0b25e3d6d8bdbb50f9e8d1435eba58867dd872d",
+    "src/features/build.py": "8d5d741bbca1fd0f765a785019cb92df0dd291dc9cd51323c665507ccb1f118b",
+    "src/model/peer_z.py": "874480291dc72421eab29734f3d0fe40478ecb3dc1971120551aa0a2fc33f623",
+    "src/model/supervised.py": "0bf53ea94f4660c94afb07144f4f2e9101e2b78987769562cc9f34a4c1187e5e",
+    "src/eval/labels.py": "f3f9c80136a187ee692a97cb2211ccd44334e21e764eb82d849fb7bcf6098eb9",
+    "src/eval/leakage.py": "c7e02d4714a2a461774f48a731e3a56dbc502f539e61212c9d698a7eabde27f9"
+  },
   "status": "PASS",
   "train_positive_policy": "not_applicable",
   "train_positive_in_test": 0,
@@ -82,7 +98,7 @@
     {
       "check": "C2 NPI-only entity matching",
       "status": "PASS",
-      "evidence": "9,191 matched exclusion source records; all are NPI-only with valid 10-digit NPIs and valid check digits. 18 repeated event keys are retained in D3 as designed and do not duplicate provider-year labels."
+      "evidence": "9,290 matched exclusion source records; all are NPI-only with valid 10-digit NPIs and valid check digits. 2 repeated event keys are retained in D3 as designed and do not duplicate provider-year labels."
     },
     {
       "check": "C1 dated reinstatement supplements",
@@ -92,7 +108,7 @@
     {
       "check": "A3/B1 feature provenance",
       "status": "PASS",
-      "evidence": "M3 creates 6 per-unit candidates from each provider's same-year CMS row; M4 scores 5 after dropping drug_pymt_share. Volume totals are context only; no LEIE/NPPES/future feature names enter the model."
+      "evidence": "M3 creates 6 ratios from same-year CMS rows. The supervised model also uses log volume, drug share and entity type; the peer comparator uses five ratios. No LEIE-derived inputs."
     },
     {
       "check": "A5 NPPES snapshot",
@@ -100,14 +116,14 @@
       "evidence": "NPPES is outside the locked project scope; no NPPES fields are used."
     },
     {
-      "check": "B2 train-only model fitting",
+      "check": "B2 supervised training isolation",
       "status": "PASS",
-      "evidence": "PeerZModel.fit(train) estimates medians/MADs on the supplied train frame; report baseline peer-z is unsupervised and must be documented as fit on the test-year cohort."
+      "evidence": "Perturbing other-year numeric billing by 1000x leaves training X/y unchanged on a deterministic sample. CV, imputation, scaling and estimator fitting consume only training X/y. Specialty peer medians/MADs use each year's feature population (also before CV folds): transductive, label-free batch normalization, not train-only preprocessing."
     },
     {
       "check": "B3 frozen configuration",
       "status": "PASS",
-      "evidence": "eval_config.json freezes label cutoff 2026-10-20, code sets, years and K before any evaluation report exists."
+      "evidence": "Current cutoff, years, exclusion types and K match the protocol locked before the original E5 run. This rerun does not establish historical non-peeking; the original experiment history provides that record."
     },
     {
       "check": "D2 minimum positives",

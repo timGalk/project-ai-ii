@@ -1,7 +1,8 @@
 """D5: run the whole pipeline with one command, from a clean clone.
 
     pip install -r requirements.txt
-    python run.py                      # every step, in order
+    python run.py                      # primary pipeline, in order
+    python run.py --include-posthoc    # also rerun the exploratory RF/workload analysis
     python run.py --list               # show the steps
     python run.py --from labels        # resume from a step (earlier outputs must exist)
     python run.py --only score         # one step
@@ -10,17 +11,17 @@
 Each step is the module's own CLI (``python -m <module> ...``), run from the repo
 root, so a step behaves exactly as when a person runs it by hand. The run stops at
 the first failing step. Re-running is cheap: the download step skips files that
-are already in ``data/raw/manifest.json`` (~1 GB on the first run), every other
-step rebuilds its outputs in seconds to a minute.
+are already in ``data/raw/manifest.json`` (~1 GB on the first run). Training,
+bootstrap evaluation and explanations can each take several minutes.
 
 Order matters for the evaluation rules: E2 labels -> E4 leakage audit -> model
-scores -> E3 baselines. The E3 runner refuses to score unless E4 passed.
+scores -> evaluation. Evaluation requires a current passing E4 audit.
 
 Not in the automatic run:
 
 * D4 (``python -m src.data.quality``): its report needs a person's hand check of
   50 matches (a private worksheet), so it is run by hand.
-* E5 final evaluation: add a step here when ``src/eval`` has it.
+* Post-hoc RF/workload analysis: use ``--include-posthoc`` or ``--only posthoc``.
 """
 
 from __future__ import annotations
@@ -54,14 +55,23 @@ STEPS = (
     Step("match", "src.data.match", what="D3: data/processed/labels_raw.parquet + reports/d3_match_counts.md"),
     Step("labels", "src.eval.labels", what="E2: train/test label splits in data/processed/"),
     Step("leakage", "src.eval.leakage", what="E4: reports/leakage.md (must PASS before any test number)"),
+    Step("supervised", "src.model.supervised", what="train-only CV -> supervised test scores + reports/supervised_cv.md"),
     Step("score", "src.model.peer_z", what="M3 features + M4 peer z-score -> data/processed/scores_2024.parquet"),
+    Step("score-train-peers", "src.model.peer_z",
+         ("--peer-year", "train", "--out", "data/processed/scores_2024_trainpeers.parquet"),
+         what="sensitivity comparator using CY2022 peer statistics"),
     Step(
         "baselines",
         "src.eval.run_baselines",
         ("--train-positive-policy", "not_applicable"),
         what="E3: reports/baselines.md",
     ),
+    Step("evaluate", "src.eval.compare", what="E5: reports/evaluation.md"),
+    Step("explain", "src.model.explain", what="M5: private top list + reports/top_list_reasons.md"),
+    Step("figures", "src.eval.figures", what="reports/figures/recall_curves.png"),
 )
+
+POSTHOC = Step("posthoc", "src.eval.posthoc", what="exploratory RF and recall/workload calibration")
 
 
 def select(steps: tuple[Step, ...], start: str | None = None, stop: str | None = None, only: str | None = None):
@@ -80,7 +90,15 @@ def select(steps: tuple[Step, ...], start: str | None = None, stop: str | None =
 
 
 def missing_modules(steps: list[Step]) -> list[Step]:
-    return [s for s in steps if importlib.util.find_spec(s.module) is None]
+    missing = []
+    for step in steps:
+        try:
+            found = importlib.util.find_spec(step.module)
+        except ModuleNotFoundError:
+            found = None
+        if found is None:
+            missing.append(step)
+    return missing
 
 
 def run(steps: list[Step], dry_run: bool = False, runner=subprocess.run) -> int:
@@ -91,6 +109,21 @@ def run(steps: list[Step], dry_run: bool = False, runner=subprocess.run) -> int:
             print(f"  {s.name}: {s.module} ({s.what})", file=sys.stderr)
         print("Merge it first, or run the earlier steps with --to.", file=sys.stderr)
         return 2
+
+    # Fail before training if a later report's dependency is absent.
+    # A dry run only inspects the command plan.
+    if not dry_run:
+        dependencies = set()
+        if any(s.module.startswith("src.") for s in steps):
+            dependencies.update(("numpy", "pandas", "pyarrow", "sklearn", "scipy"))
+        if any(s.module == "src.model.explain" for s in steps):
+            dependencies.add("shap")
+        if any(s.module == "src.eval.figures" for s in steps):
+            dependencies.add("matplotlib")
+        absent = sorted(name for name in dependencies if importlib.util.find_spec(name) is None)
+        if absent:
+            print(f"Missing dependencies: {', '.join(absent)}. Install requirements.txt before running.", file=sys.stderr)
+            return 2
 
     total = time.monotonic()
     for k, s in enumerate(steps, 1):
@@ -117,15 +150,17 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--to", dest="stop", metavar="STEP", help="last step to run")
     p.add_argument("--only", metavar="STEP", help="run just this step")
     p.add_argument("--dry-run", action="store_true", help="print the commands only")
+    p.add_argument("--include-posthoc", action="store_true", help="append the exploratory RF/workload analysis")
     a = p.parse_args(argv)
     if a.only and (a.start or a.stop):
         p.error("--only cannot be combined with --from/--to")
+    steps = (*STEPS, POSTHOC) if a.include_posthoc or "posthoc" in (a.only, a.start, a.stop) else STEPS
     if a.list:
-        for s in STEPS:
+        for s in steps:
             flag = "" if importlib.util.find_spec(s.module) else "   [not on this branch yet]"
             print(f"{s.name:10s} python -m {' '.join([s.module, *s.args])}{flag}\n{'':10s} {s.what}")
         return 0
-    return run(select(STEPS, a.start, a.stop, a.only), a.dry_run)
+    return run(select(steps, a.start, a.stop, a.only), a.dry_run)
 
 
 if __name__ == "__main__":
