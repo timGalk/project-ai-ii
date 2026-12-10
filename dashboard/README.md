@@ -1,4 +1,4 @@
-# Dashboard (experimental branch, not for merge)
+# Dashboard
 
 A Streamlit view over the pipeline's outputs. It re-trains nothing and shows aggregates only.
 
